@@ -53,3 +53,128 @@
     max-width: 1400px; /* Limit max width for better readability */
   }
 }
+
+/* Issue #8: 対象5画面の共通スタイル */
+.ledger-page {
+  --ledger-ink: #17263c;
+  --ledger-muted: #45576d;
+  --ledger-border: #cbd5e1;
+  --ledger-accent: #194c9f;
+  --ledger-error: #991b1b;
+  box-sizing: border-box;
+  width: 100%;
+  max-width: 76rem;
+  margin-inline: auto;
+  padding: clamp(1rem, 3vw, 2rem);
+  color: var(--ledger-ink);
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+}
+
+.ledger-page.ledger-narrow { max-width: 52rem; }
+.ledger-page.ledger-login { max-width: 34rem; padding-block-start: clamp(2rem, 10vh, 7rem); }
+.ledger-page .ledger-header { display: grid; gap: .5rem; margin-block-end: 1.25rem; }
+.ledger-page h1 { margin: 0; font-size: clamp(1.65rem, 4vw, 2.25rem); line-height: 1.2; }
+.ledger-page h2 { margin: 0; font-size: 1.25rem; }
+.ledger-page p { margin: 0; }
+.ledger-page .ledger-description { color: var(--ledger-muted); }
+
+.ledger-page .ledger-panel {
+  display: grid;
+  min-width: 0;
+  gap: 1rem;
+  padding: clamp(.875rem, 3vw, 1.5rem);
+  margin-block-end: 1rem;
+  border: 1px solid var(--ledger-border);
+  border-radius: .75rem;
+  background: #fff;
+}
+
+.ledger-page .ledger-actions,
+.ledger-page .terminal-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: .625rem;
+}
+
+.ledger-page .ledger-action,
+.ledger-page .copy-button {
+  box-sizing: border-box;
+  max-width: 100%;
+  min-height: 2.75rem;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  justify-self: start;
+  border: 1px solid var(--ledger-accent);
+  border-radius: .5rem;
+  padding: .5rem .875rem;
+  color: var(--ledger-accent);
+  background: #fff;
+  font: inherit;
+  font-weight: 600;
+  text-decoration: none;
+  text-align: center;
+  cursor: pointer;
+}
+
+.ledger-page .ledger-action:hover:not(:disabled),
+.ledger-page .copy-button:hover { background: #eaf2ff; }
+.ledger-page .ledger-primary { color: #fff; background: var(--ledger-accent); }
+.ledger-page .ledger-primary:hover:not(:disabled) { background: #143b7b; }
+.ledger-page :disabled { opacity: .7; cursor: not-allowed; }
+.ledger-page :focus-visible { outline: 3px solid #194c9f; outline-offset: 2px; }
+.ledger-page .ledger-scroll:focus-visible { outline-offset: -3px; }
+.ledger-page a:not(.ledger-action) { color: var(--ledger-accent); }
+
+.ledger-page .ledger-scroll {
+  max-width: 100%;
+  overflow-x: auto;
+  border: 1px solid var(--ledger-border);
+  border-radius: .625rem;
+  background: #fff;
+}
+
+.ledger-page table { width: 100%; min-width: 42rem; border-collapse: collapse; text-align: start; }
+.ledger-page .ledger-wide-table { min-width: 65rem; }
+.ledger-page :is(th, td) { padding: .625rem .875rem; text-align: start; }
+.ledger-page thead { background: #edf3fa; }
+.ledger-page tbody tr { border-top: 1px solid var(--ledger-border); }
+.ledger-page td { min-width: 3.5rem; max-width: 16rem; }
+.ledger-page td:last-child { padding-inline-end: 1rem; }
+.ledger-page .ledger-badge { display: inline-block; padding: .125rem .5rem; border-radius: .5rem; background: #edf3fa; font-weight: 600; }
+
+.ledger-page form,
+.ledger-page .ledger-field { display: grid; min-width: 0; gap: 1rem; }
+.ledger-page .ledger-field { gap: .375rem; }
+.ledger-page .ledger-field > :empty[role="alert"] { margin-block-start: -.375rem; }
+.ledger-page label { font-weight: 600; }
+.ledger-page :is(input, textarea, select) {
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+  min-height: 2.75rem;
+  border: 1px solid #72849a;
+  border-radius: .5rem;
+  padding: .5rem .75rem;
+  color: inherit;
+  background: #fff;
+  font: inherit;
+}
+
+.ledger-page textarea { resize: vertical; }
+.ledger-page [aria-invalid="true"] { border-color: var(--ledger-error); }
+.ledger-page .ledger-notice { padding: .75rem 1rem; border-radius: .5rem; background: #edf3fa; }
+.ledger-page .ledger-error { color: var(--ledger-error); }
+.ledger-page .ledger-notice.ledger-error { background: #fef2f2; }
+.ledger-page .ledger-success { color: #14532d; background: #ecfdf3; }
+
+.ledger-page .terminal-output {
+  margin: .625rem 0 0;
+  padding: .75rem;
+  border-radius: .5rem;
+  background: #edf3fa;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
