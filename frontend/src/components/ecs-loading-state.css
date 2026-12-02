@@ -4,6 +4,20 @@
  * ECS コールドスタート時のローディング UI スタイル
  */
 
+/* 画面を覆わない待機表示 */
+.ecs-loading-inline-message {
+  padding: .625rem .875rem;
+  border-radius: .5rem;
+  background: #edf3fa;
+  color: #17263c;
+}
+
+.ecs-loading-inline-countdown {
+  color: #45576d;
+  font-size: .875rem;
+  font-variant-numeric: tabular-nums;
+}
+
 /* ローディングオーバーレイのコンテナ */
 .ecs-loading-overlay {
   position: fixed;

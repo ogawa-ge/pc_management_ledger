@@ -1,6 +1,7 @@
 'use client';
 
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
+import type { RetryState } from '@/services/pc-api';
 import './ecs-loading-state.css';
 
 interface ECSLoadingStateProps {
@@ -24,6 +25,7 @@ interface ECSLoadingStateProps {
   remainingSeconds?: number;
   onCancel?: () => void;
   onRetry?: () => void;
+  variant?: 'overlay' | 'inline';
 }
 
 /**
@@ -41,11 +43,13 @@ export const ECSLoadingState: React.FC<ECSLoadingStateProps> = ({
   remainingSeconds,
   onCancel,
   onRetry,
+  variant = 'overlay',
 }) => {
   const [shouldRender, setShouldRender] = useState(isLoading);
   const [isVisible, setIsVisible] = useState(isLoading);
 
   useEffect(() => {
+    if (variant === 'inline') return;
     if (isLoading) {
       setShouldRender(true);
       // アニメーションを再トリガーするため、わずかな遅延後に表示
@@ -59,7 +63,28 @@ export const ECSLoadingState: React.FC<ECSLoadingStateProps> = ({
       }, fadeOutDuration);
       return () => clearTimeout(timer);
     }
-  }, [isLoading, fadeOutDuration]);
+  }, [isLoading, fadeOutDuration, variant]);
+
+  if (variant === 'inline') {
+    return (
+      <div>
+        <div role="status">
+          {isLoading && status !== 'timeout' && (
+            <p className="ecs-loading-inline-message">
+              {status === 'processing'
+                ? 'バックエンドで処理中です。完了まで自動的に再試行します。'
+                : 'バックエンドを起動しています。しばらくお待ちください。'}
+            </p>
+          )}
+        </div>
+        {isLoading && status !== 'timeout' && remainingSeconds !== undefined && (
+          <p className="ecs-loading-inline-countdown" aria-hidden="true">
+            自動待機の残り: {remainingSeconds}秒
+          </p>
+        )}
+      </div>
+    );
+  }
 
   if (!shouldRender) {
     return null;
@@ -120,6 +145,15 @@ export const useECSLoadingState = (initialState: boolean = false) => {
 
   const startLoading = () => setIsLoading(true);
   const stopLoading = () => setIsLoading(false);
+  const onRetryStateChange = useCallback((retry: RetryState) => {
+    if (retry.status === 'idle' || retry.status === 'timeout') {
+      setIsLoading(false);
+      return;
+    }
+    setStatus(retry.status);
+    setRemainingSeconds(retry.remainingSeconds);
+    setIsLoading(true);
+  }, []);
 
   return {
     isLoading,
@@ -130,6 +164,7 @@ export const useECSLoadingState = (initialState: boolean = false) => {
     setStatus,
     remainingSeconds,
     setRemainingSeconds,
+    onRetryStateChange,
   };
 };
 

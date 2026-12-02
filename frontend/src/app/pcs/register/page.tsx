@@ -1,467 +1,260 @@
 'use client';
 
-import React, { useState, useEffect, useCallback } from 'react';
-import TerminalCommand from '@/components/terminal-command';
+import { useState, useEffect, useCallback, type FormEvent } from 'react';
 import { useRouter } from 'next/navigation';
 import { useSession } from 'next-auth/react';
-import { ApiError, getUsers, parseSpecs, registerPC, PcSpecsError } from '@/services/pc-api';
-import { User } from '@/types/user';
+import TerminalCommand from '@/components/terminal-command';
+import PcListBackLink from '@/components/pc-list-back-link';
 import ECSLoadingState, { useECSLoadingState } from '@/components/ecs-loading-state';
+import { LedgerFieldError, useLedgerFieldErrors } from '@/components/ledger-field-error';
+import { ApiError, getUsers, parseSpecs, registerPC } from '@/services/pc-api';
+import type { User } from '@/types/user';
 
-const getUserLabel = (user: User): string => {
+const terminalCommand = `$info = Get-ComputerInfo; $osCaption = (Get-CimInstance Win32_OperatingSystem | Select-Object -ExpandProperty Caption); $gpu = (Get-CimInstance Win32_VideoController | Select-Object -First 1 -ExpandProperty Name); $bios = (Get-CimInstance Win32_BIOS | Select-Object -ExpandProperty SerialNumber); $storageBytes = (Get-CimInstance Win32_DiskDrive | Measure-Object -Property Size -Sum).Sum; [PSCustomObject]@{WindowsProductName=$osCaption; WindowsVersion=$info.WindowsVersion; TotalPhysicalMemory=$info.CsTotalPhysicalMemory; BiosSerialNumber=$bios; ProcessorName=($info.CsProcessors | Select-Object -First 1 -ExpandProperty Name); GPUName=$gpu; Manufacturer=$info.CsManufacturer; Model=$info.CsModel; PCName=$info.CsName; StorageTotalBytes=$storageBytes} | ConvertTo-Json`;
+
+const modelMessage = 'モデル名を入力してください。自動抽出で取得できなかった場合は手動で入力してください。';
+const initialSpecs = { pcName: '', os: '', cpu: '', memory: '', storage: '', manufacturer: '', model: '', gpu: '' };
+const specFields: ReadonlyArray<{ id: keyof typeof initialSpecs; label: string; required?: string }> = [
+  { id: 'pcName', label: 'PC名', required: 'PC名を入力してください。' },
+  { id: 'os', label: 'オペレーティングシステム', required: 'OSを入力してください。' },
+  { id: 'cpu', label: 'CPU', required: 'CPUを入力してください。' },
+  { id: 'memory', label: 'メモリ (GB)', required: 'メモリを入力してください。' },
+  { id: 'storage', label: 'ストレージ (GB)', required: 'ストレージを入力してください。' },
+  { id: 'manufacturer', label: 'メーカー' },
+  { id: 'model', label: 'モデル名', required: modelMessage },
+  { id: 'gpu', label: 'GPU' },
+];
+
+const formatCapacity = (value?: string | number | null) =>
+  value != null && !Number.isNaN(Number(value)) ? Number(value).toFixed(1) : '';
+
+function getUserLabel(user: User) {
   if (user.name && user.email) return `${user.name} (${user.email})`;
-  if (user.name) return `${user.name} (${user.userId})`;
-  if (user.email) return `${user.email} (${user.userId})`;
+  if (user.name || user.email) return `${user.name || user.email} (${user.userId})`;
   return user.userId;
-};
+}
 
-type UserListStatus = 'idle' | 'loading' | 'success' | 'empty' | 'error';
+function OperationWait({ wait, pending, message }: {
+  wait: ReturnType<typeof useECSLoadingState>;
+  pending: boolean;
+  message: string;
+}) {
+  return (
+    <>
+      <ECSLoadingState variant="inline" isLoading={wait.isLoading} status={wait.status} remainingSeconds={wait.remainingSeconds} />
+      <div role="status">{pending && !wait.isLoading && <p className="ledger-notice">{message}</p>}</div>
+    </>
+  );
+}
 
-const PCRegisterPage = () => {
+export default function PCRegisterPage() {
   const { data: session } = useSession();
-  const [pcName, setPcName] = useState('');
-  const [os, setOs] = useState('');
-  const [cpu, setCpu] = useState('');
-  const [memory, setMemory] = useState('');
-  const [storage, setStorage] = useState('');
-  const [manufacturer, setManufacturer] = useState('');
-  const [model, setModel] = useState('');
-  const [gpu, setGpu] = useState('');
+  const router = useRouter();
+  const userId = session?.user?.id;
+  const isAdmin = session?.user?.role === 'Admin';
+  const fields = useLedgerFieldErrors();
+  const [specs, setSpecs] = useState(initialSpecs);
   const [ownerId, setOwnerId] = useState('');
   const [users, setUsers] = useState<User[]>([]);
-  const [userListStatus, setUserListStatus] = useState<UserListStatus>('idle');
-  const [userListError, setUserListError] = useState<string | null>(null);
-  const [registrationError, setRegistrationError] = useState<string | null>(null);
+  const [userListStatus, setUserListStatus] = useState<'idle' | 'loading' | 'success' | 'empty' | 'error'>('idle');
+  const [userListError, setUserListError] = useState('');
+  const [registrationError, setRegistrationError] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [submitSuccess, setSubmitSuccess] = useState(false);
-  const ecsLoading = useECSLoadingState();
-  const router = useRouter();
-
-  // 貼り付け入力欄（ユビキタス言語: 「貼り付け入力欄」）とAI自動抽出まわりの状態
   const [terminalOutput, setTerminalOutput] = useState('');
   const [isExtracting, setIsExtracting] = useState(false);
-  const [extractionError, setExtractionError] = useState<string | null>(null);
-  const [requiredFieldWarning, setRequiredFieldWarning] = useState<string | null>(null);
+  const [extractionError, setExtractionError] = useState('');
+  const ownerWait = useECSLoadingState();
+  const extractionWait = useECSLoadingState();
+  const registrationWait = useECSLoadingState();
+  const { onRetryStateChange: onOwnerRetry, setIsLoading: setOwnerWaiting } = ownerWait;
 
   const fetchUsers = useCallback(async () => {
-    if (!session?.user?.id || session.user.role !== 'Admin') return;
-
+    if (!userId || !isAdmin) return;
     setUserListStatus('loading');
-    setUserListError(null);
+    setUserListError('');
     setUsers([]);
     setOwnerId('');
     try {
-      const userList = await getUsers(session.user.id, {
-        onRetryStateChange: (retry) => {
-          ecsLoading.setStatus(retry.status === 'idle' ? 'starting' : retry.status);
-          ecsLoading.setRemainingSeconds(retry.remainingSeconds);
-          ecsLoading.setIsLoading(retry.status !== 'idle');
-        },
-      });
-      setUsers(userList);
-      setUserListStatus(userList.length === 0 ? 'empty' : 'success');
+      const candidates = await getUsers(userId, { onRetryStateChange: onOwnerRetry });
+      setUsers(candidates);
+      setUserListStatus(candidates.length ? 'success' : 'empty');
     } catch (error) {
-      ecsLoading.setIsLoading(false);
-      console.error('ユーザーリストの取得に失敗しました:', error);
-      setUserListError('ユーザー一覧を取得できませんでした。時間をおいて再試行してください。');
+      setUserListError(error instanceof ApiError && error.detail === 'start_timeout'
+        ? 'オーナー候補の取得が時間内に完了しませんでした。時間をおいて再試行してください。'
+        : 'オーナー候補を取得できませんでした。時間をおいて再試行してください。');
       setUserListStatus('error');
+    } finally {
+      setOwnerWaiting(false);
     }
-  }, [session?.user?.id, session?.user?.role]);
+  }, [userId, isAdmin, onOwnerRetry, setOwnerWaiting]);
 
+  useEffect(() => { void fetchUsers(); }, [fetchUsers]);
   useEffect(() => {
-    if (session?.user?.role === 'Admin' && session.user.id) {
-      fetchUsers();
-    }
-  }, [fetchUsers, session?.user?.id, session?.user?.role]);
+    if (!submitSuccess) return;
+    const timer = setTimeout(() => router.push('/pcs'), 2000);
+    return () => clearTimeout(timer);
+  }, [submitSuccess, router]);
 
-  useEffect(() => {
-    if (session?.user) {
-      if (session.user.role !== 'Admin') {
-        // 一般ユーザーの場合は、自身のユーザーIDをオーナーに設定
-        setOwnerId(session.user.id || '');
-      }
-    }
-  }, [session]);
-
-  // 貼り付けられたターミナル出力をGemini APIで抽出し、フォームに自動反映する（US1, FR-002〜FR-004, FR-006〜FR-008）
   const handleExtract = async () => {
-    setExtractionError(null);
-
+    setExtractionError('');
+    fields.clearError('terminalOutput');
     if (!terminalOutput.trim()) {
-      setExtractionError('貼り付け欄が空です。ターミナルの実行結果を貼り付けてください。');
+      fields.setError('terminalOutput', 'ターミナルの実行結果を貼り付けてください。');
       return;
     }
-
-    // FR-006: 送信前にJSONとして解析できるか検証し、不正な場合はAPIを呼ばずエラー表示する
     try {
       JSON.parse(terminalOutput);
     } catch {
-      setExtractionError('貼り付けた内容がJSONとして解析できません。正しい形式で貼り付けてください。');
+      fields.setError('terminalOutput', '貼り付けた内容をJSONとして読み取れません。実行結果を貼り直してください。');
       return;
     }
 
     setIsExtracting(true);
     try {
-      const retryOptions = {
-        onRetryStateChange: (retry: { status: 'idle' | 'starting' | 'processing' | 'timeout'; remainingSeconds: number }) => {
-          ecsLoading.setStatus(retry.status === 'idle' ? 'starting' : retry.status);
-          ecsLoading.setRemainingSeconds(retry.remainingSeconds);
-          ecsLoading.setIsLoading(retry.status !== 'idle');
-        },
-      };
-      const result = await parseSpecs(terminalOutput, retryOptions);
-
+      const result = await parseSpecs(terminalOutput, { onRetryStateChange: extractionWait.onRetryStateChange });
       if ('error' in result) {
-        const errorResult = result as PcSpecsError;
-        // FR-007: 3回リトライしても失敗した場合はエラー内容を表示し手動入力を促す。貼り付け内容はクリアしない。
-        setExtractionError(
-          errorResult.retriesExhausted
-            ? `AIによる自動抽出に失敗しました（${errorResult.error}）。3回再試行しましたが失敗したため、以下のフォームに手動で入力してください。`
-            : `AIによる自動抽出に失敗しました（${errorResult.error}）。`
-        );
+        setExtractionError(result.retriesExhausted
+          ? '自動抽出を再試行しましたが完了しませんでした。PC情報を手動で入力してください。'
+          : '自動抽出に失敗しました。再度抽出するか、PC情報を手動で入力してください。');
         return;
       }
-
-      // FR-004: 判断可能な項目のみをフォームへ反映する（取得できなかった項目は空欄のまま）
-      setCpu(result.cpu != null ? String(result.cpu) : '');
-      // メモリ・ストレージはGB・小数点第1位までの表示に統一する（AIの推論結果の精度までは求めない）
-      setMemory(result.memory != null && !Number.isNaN(Number(result.memory)) ? Number(result.memory).toFixed(1) : '');
-      setStorage(result.storage != null && !Number.isNaN(Number(result.storage)) ? Number(result.storage).toFixed(1) : '');
-      setOs(result.os != null ? String(result.os) : '');
-      setManufacturer(result.manufacturer != null ? String(result.manufacturer) : '');
-      setModel(result.model != null ? String(result.model) : '');
-      setGpu(result.gpu != null ? String(result.gpu) : '');
-      setPcName(result.pcName != null ? String(result.pcName) : '');
+      const model = String(result.model ?? '');
+      setSpecs({
+        pcName: String(result.pcName ?? ''), os: String(result.os ?? ''), cpu: String(result.cpu ?? ''),
+        memory: formatCapacity(result.memory), storage: formatCapacity(result.storage),
+        manufacturer: String(result.manufacturer ?? ''), model, gpu: String(result.gpu ?? ''),
+      });
+      for (const { id } of specFields) fields.clearError(id);
+      if (!model.trim()) fields.setError('model', modelMessage);
     } catch (error) {
-      console.error('スペック抽出エラー:', error);
-      setExtractionError('AIによる自動抽出中に通信エラーが発生しました。手動で入力してください。');
+      setExtractionError(error instanceof ApiError && error.detail === 'start_timeout'
+        ? '自動抽出が時間内に完了しませんでした。PC情報を手動で入力してください。'
+        : '自動抽出に失敗しました。再度抽出するか、PC情報を手動で入力してください。');
     } finally {
+      extractionWait.setIsLoading(false);
       setIsExtracting(false);
     }
   };
 
-  const handleSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!ownerId) {
-      alert('オーナーユーザーを選択してください。');
-      return;
-    }
-    if (session?.user?.role === 'Admin' && !users.some((user) => user.userId === ownerId)) {
-      setRegistrationError('有効なオーナーユーザーを選択してください。');
-      return;
-    }
+  const hasValidOwner = users.some((user) => user.userId === ownerId);
 
-    // FR-003: モデル名は画面上で必須入力とする（AI抽出で取得できなかった場合も手入力を促す）
-    if (!model.trim()) {
-      setRequiredFieldWarning('モデル名は必須です。AI抽出で取得できなかった場合は手動で入力してください。');
-      setRegistrationError('モデル名を入力してください。');
+  const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    if (isSubmitting || submitSuccess) return;
+    setRegistrationError('');
+    const selectedOwnerId = isAdmin ? ownerId : userId;
+    if (isAdmin && !hasValidOwner) {
+      fields.setError('ownerId', '有効なオーナー候補を選択してください。');
       return;
     }
-    setRequiredFieldWarning(null);
+    if (!selectedOwnerId) {
+      setRegistrationError('登録先を確認できませんでした。ログイン状態を確認してください。');
+      return;
+    }
+    const model = specs.model.trim();
+    if (!model) {
+      fields.setError('model', modelMessage);
+      return;
+    }
 
     setIsSubmitting(true);
-    setRegistrationError(null);
-
     try {
-      const retryOptions = {
-        onRetryStateChange: (retry: { status: 'idle' | 'starting' | 'processing' | 'timeout'; remainingSeconds: number }) => {
-          ecsLoading.setStatus(retry.status === 'idle' ? 'starting' : retry.status);
-          ecsLoading.setRemainingSeconds(retry.remainingSeconds);
-          ecsLoading.setIsLoading(retry.status !== 'idle');
-        },
-      };
-      // FR-005: 自動反映後に手動で編集された値も含め、現在のフォームstateから登録データを構築する
-      const result = await registerPC(
-        ownerId,
-        { cpu, memory, storage, os, manufacturer, model: model.trim(), gpu, pcName },
-        'N',
-        session?.user?.id,
-        retryOptions,
-      );
-      console.log('登録成功:', result);
+      await registerPC(selectedOwnerId, { ...specs, model }, 'N', userId, {
+        onRetryStateChange: registrationWait.onRetryStateChange,
+      });
       setSubmitSuccess(true);
-      // 登録成功後に一覧ページにリダイレクト
-      setTimeout(() => {
-        router.push('/pcs');
-      }, 2000);
     } catch (error) {
-      ecsLoading.setIsLoading(false);
-      console.error('登録エラー:', error);
-      if (error instanceof ApiError && error.status === 404) {
-        setOwnerId('');
-        setRegistrationError('選択したオーナーユーザーは利用できなくなりました。候補を再取得して選択し直してください。');
-        setUserListStatus('error');
-        setUserListError('オーナー候補が変更されています。再試行して最新の一覧を取得してください。');
-      } else if (error instanceof ApiError) {
-        if (error.status === 401 || error.status === 403) {
-          setRegistrationError('アクセス権限がありません。ログイン状態を確認してください。');
+      let message = 'PCを登録できませんでした。時間をおいて再度お試しください。';
+      if (error instanceof ApiError) {
+        if (error.status === 404) {
+          setOwnerId('');
+          setUserListStatus('error');
+          setUserListError('オーナー候補が変更されました。再試行して最新の候補を取得してください。');
+          message = '登録先のユーザーを確認できませんでした。';
+        } else if (error.status === 401 || error.status === 403) {
+          message = '登録する権限がありません。ログイン状態を確認してください。';
         } else if (error.detail === 'start_timeout') {
-          setRegistrationError(error.message);
-        } else if (error.status >= 500) {
-          setRegistrationError('サーバーでエラーが発生しました。しばらく経ってから再試行してください。');
-        } else {
-          setRegistrationError('PCの登録に失敗しました。サーバーに一時的に接続できません。');
+          message = '登録処理が時間内に完了しませんでした。再操作の前に全PC一覧で登録結果を確認してください。';
         }
-      } else {
-        setRegistrationError('PCの登録に失敗しました。サーバーに一時的に接続できません。');
       }
+      setRegistrationError(message);
     } finally {
+      registrationWait.setIsLoading(false);
       setIsSubmitting(false);
     }
   };
 
-  // Get-ComputerInfoの実プロパティ名は要求仕様の項目名と異なる
-  // (TotalPhysicalMemory→CsTotalPhysicalMemory、ProcessorName→CsProcessors配下のName、
-  //  GPUNameはGet-ComputerInfoに存在せずWin32_VideoControllerが必要)ため、
-  // 出力キー名は仕様通りに保ちつつ実プロパティから値を詰め替える。
-  // BIOSシリアル番号はGet-ComputerInfoのプロパティ名がPowerShellのバージョンにより
-  // BiosSerialNumber/BiosSeralNumber(スペルミス)で揺れるため、バージョン非依存のWin32_BIOSから取得する。
-  // メーカー・モデル・PC名はGet-ComputerInfoのCsManufacturer/CsModel/CsNameから取得。
-  // ストレージ総容量はGet-ComputerInfoに存在しないため、Win32_DiskDriveの合計サイズ(バイト値)を取得し、
-  // メモリ容量と同様にGBへの変換はGemini側のプロンプト指示（AIの推論）に委ねる。
-  // WindowsProductName（Get-ComputerInfoの値）はレジストリのProductName文字列をそのまま返すが、
-  // Windows 11でも"Windows 10 ..."のままになっているOS側の既知の不具合がある。
-  // 代わりにWin32_OperatingSystemのCaptionを使うと、実機のバージョンに応じた正しい値
-  // （例: "Microsoft Windows 11 Pro"）が取得できるため、こちらを取得元とする。
-  const terminalCommand = `$info = Get-ComputerInfo; $osCaption = (Get-CimInstance Win32_OperatingSystem | Select-Object -ExpandProperty Caption); $gpu = (Get-CimInstance Win32_VideoController | Select-Object -First 1 -ExpandProperty Name); $bios = (Get-CimInstance Win32_BIOS | Select-Object -ExpandProperty SerialNumber); $storageBytes = (Get-CimInstance Win32_DiskDrive | Measure-Object -Property Size -Sum).Sum; [PSCustomObject]@{WindowsProductName=$osCaption; WindowsVersion=$info.WindowsVersion; TotalPhysicalMemory=$info.CsTotalPhysicalMemory; BiosSerialNumber=$bios; ProcessorName=($info.CsProcessors | Select-Object -First 1 -ExpandProperty Name); GPUName=$gpu; Manufacturer=$info.CsManufacturer; Model=$info.CsModel; PCName=$info.CsName; StorageTotalBytes=$storageBytes} | ConvertTo-Json`;
-
   return (
-    <>
-      <ECSLoadingState
-        isLoading={ecsLoading.isLoading}
-        status={ecsLoading.status}
-        remainingSeconds={ecsLoading.remainingSeconds}
-      />
-    <div className="pc-register-page">
-      <h1>PC登録</h1>
-
-      <div className="terminal-section">
-        <h2>スペック取得コマンド</h2>
-        <p>以下のコマンドをPowerShell(コマンドプロンプトではなくPowerShell)に貼り付けて実行し、PCのスペック情報を取得してください。</p>
+    <main className="ledger-page ledger-narrow">
+      <header className="ledger-header">
+        <h1>PC登録</h1>
+        <p className="ledger-description">PCのスペックを抽出するか、手動で入力して登録できます。</p>
+        <PcListBackLink />
+      </header>
+      <section className="ledger-panel">
+        <h2>スペックを自動抽出</h2>
+        <p className="ledger-description">PowerShellで次のコマンドを実行し、結果を貼り付けてください。手動で入力する場合はこの手順を省略できます。</p>
         <TerminalCommand command={terminalCommand} />
-
-        <div className="form-group mt-4">
-          <label htmlFor="terminalOutput" className="block text-sm font-semibold mb-2">
-            ターミナル実行結果を貼り付けてください
-          </label>
-          <textarea
-            id="terminalOutput"
-            value={terminalOutput}
-            onChange={(e) => setTerminalOutput(e.target.value)}
-            rows={6}
-            className="w-full p-2 border border-gray-300 rounded font-mono text-sm"
-            placeholder="ここにコマンドの実行結果（JSON）を貼り付けてください"
-          />
-          <button
-            type="button"
-            onClick={handleExtract}
-            disabled={isExtracting}
-            aria-busy={isExtracting}
-            className="extract-button mt-2"
-          >
-            {isExtracting ? '抽出中...' : 'スペックを抽出'}
-          </button>
-          {extractionError && (
-            <p role="alert" aria-live="polite" className="error-message mt-2">
-              {extractionError}
-            </p>
-          )}
+        <div className="ledger-field">
+          <label htmlFor="terminalOutput">ターミナルの実行結果（JSON）</label>
+          <textarea {...fields.fieldProps('terminalOutput')} value={terminalOutput}
+            onChange={(event) => setTerminalOutput(event.target.value)} rows={6} />
+          <LedgerFieldError id="terminalOutput" message={fields.errors.terminalOutput} />
+          <button type="button" className="ledger-action" onClick={handleExtract} disabled={isExtracting}>スペックを抽出</button>
         </div>
-      </div>
-
-      <div className="form-section">
+        <OperationWait wait={extractionWait} pending={isExtracting} message="PCのスペックを抽出しています。" />
+        {extractionError && <p role="alert" className="ledger-notice ledger-error">{extractionError}</p>}
+      </section>
+      <section className="ledger-panel">
         <h2>PC情報入力</h2>
+        <p className="ledger-description">抽出結果は編集できます。* は必須項目です。</p>
         {submitSuccess ? (
-          <div className="success-message">
-            <p>PCの登録が完了しました。</p>
-          </div>
+          <p role="status" className="ledger-notice ledger-success">PCの登録が完了しました。全PC一覧へ移動します。</p>
         ) : (
           <form onSubmit={handleSubmit}>
-            {session?.user?.role === 'Admin' ? (
-              <div className="form-group mb-4">
-                <label htmlFor="ownerId" className="block text-sm font-semibold mb-2">オーナーユーザー（代理登録先） *</label>
-                <select
-                  id="ownerId"
-                  value={ownerId}
-                  onChange={(e) => setOwnerId(e.target.value)}
-                  className="w-full p-2 border border-gray-300 rounded"
-                  disabled={userListStatus !== 'success' || isSubmitting}
-                  required
-                >
-                  <option value="">
-                    {userListStatus === 'loading' ? 'ユーザーを取得中です...' : 'ユーザーを選択してください'}
-                  </option>
-                  {users.map((user) => (
-                    <option key={user.userId} value={user.userId}>
-                      {getUserLabel(user)}
-                    </option>
-                  ))}
+            {isAdmin ? (
+              <div className="ledger-field">
+                <label htmlFor="ownerId">オーナー（代理登録先） *</label>
+                <select {...fields.fieldProps('ownerId', 'オーナー候補を選択してください。')} value={ownerId}
+                  onChange={(event) => setOwnerId(event.target.value)} required disabled={userListStatus !== 'success' || isSubmitting}>
+                  <option value="">オーナーを選択してください</option>
+                  {users.map((user) => <option key={user.userId} value={user.userId}>{getUserLabel(user)}</option>)}
                 </select>
-                {userListStatus === 'loading' && (
-                  <p role="status" className="mt-2 text-gray-600">ユーザー一覧を取得中です...</p>
-                )}
-                {userListStatus === 'empty' && (
-                  <p role="status" className="mt-2 text-gray-600">登録済みユーザーがいません。</p>
-                )}
+                <LedgerFieldError id="ownerId" message={fields.errors.ownerId} />
+                <OperationWait wait={ownerWait} pending={userListStatus === 'loading'} message="オーナー候補を取得しています。" />
+                {userListStatus === 'empty' && <p role="status">登録済みのオーナー候補がいません。</p>}
                 {userListStatus === 'error' && (
-                  <div role="alert" className="mt-2 text-red-600">
-                    <p>{userListError}</p>
-                    <button
-                      type="button"
-                      onClick={fetchUsers}
-                      disabled={isSubmitting}
-                      className="mt-2 border border-red-600 rounded px-3 py-1"
-                    >
-                      再試行
-                    </button>
-                  </div>
+                  <>
+                    <p role="alert" className="ledger-error">{userListError}</p>
+                    <button type="button" className="ledger-action" onClick={fetchUsers} disabled={isSubmitting}>候補取得を再試行</button>
+                  </>
                 )}
               </div>
-            ) : (
-              session?.user && (
-                <div className="form-group mb-4">
-                  <label className="block text-sm font-semibold mb-2">オーナーユーザー</label>
-                  <input
-                    type="text"
-                    value={session.user.name && session.user.email
-                      ? `${session.user.name} (${session.user.email})`
-                      : session.user.name || session.user.email || session.user.id}
-                    className="w-full p-2 border border-gray-300 rounded bg-gray-100 cursor-not-allowed"
-                    disabled
-                  />
-                </div>
-              )
+            ) : session?.user && (
+              <div className="ledger-field">
+                <label htmlFor="selfOwner">オーナー（本人）</label>
+                <input id="selfOwner" value={session.user.name && session.user.email
+                  ? `${session.user.name} (${session.user.email})`
+                  : session.user.name || session.user.email || userId || ''} disabled />
+              </div>
             )}
-
-            {registrationError && (
-              <p
-                role="alert"
-                className="mb-4 text-red-600"
-                style={{ color: '#dc2626', fontWeight: 600 }}
-              >
-                {registrationError}
-              </p>
-            )}
-
-            <div className="form-group">
-              <label htmlFor="pcName">PC名 *</label>
-              <input
-                type="text"
-                id="pcName"
-                value={pcName}
-                onChange={(e) => setPcName(e.target.value)}
-                required
-              />
-            </div>
-
-            <div className="form-group">
-              <label htmlFor="os">オペレーティングシステム *</label>
-              <input
-                type="text"
-                id="os"
-                value={os}
-                onChange={(e) => setOs(e.target.value)}
-                required
-              />
-            </div>
-
-            <div className="form-group">
-              <label htmlFor="cpu">CPU *</label>
-              <input
-                type="text"
-                id="cpu"
-                value={cpu}
-                onChange={(e) => setCpu(e.target.value)}
-                required
-              />
-            </div>
-
-            <div className="form-group">
-              <label htmlFor="memory">メモリ (GB) *</label>
-              <input
-                type="text"
-                id="memory"
-                value={memory}
-                onChange={(e) => setMemory(e.target.value)}
-                required
-              />
-            </div>
-
-            <div className="form-group">
-              <label htmlFor="storage">ストレージ (GB) *</label>
-              <input
-                type="text"
-                id="storage"
-                value={storage}
-                onChange={(e) => setStorage(e.target.value)}
-                required
-              />
-            </div>
-
-            <div className="form-group">
-              <label htmlFor="manufacturer">メーカー</label>
-              <input
-                type="text"
-                id="manufacturer"
-                value={manufacturer}
-                onChange={(e) => setManufacturer(e.target.value)}
-              />
-            </div>
-
-            <div className="form-group">
-              <label htmlFor="model">モデル *</label>
-              <input
-                type="text"
-                id="model"
-                value={model}
-                onChange={(e) => {
-                  setModel(e.target.value);
-                  if (e.target.value.trim()) {
-                    setRequiredFieldWarning(null);
-                  }
-                }}
-                required
-              />
-              {requiredFieldWarning && (
-                <p role="alert" aria-live="polite" className="warning-message">
-                  {requiredFieldWarning}
-                </p>
-              )}
-            </div>
-
-            <div className="form-group">
-              <label htmlFor="gpu">GPU</label>
-              <input
-                type="text"
-                id="gpu"
-                value={gpu}
-                onChange={(e) => setGpu(e.target.value)}
-              />
-            </div>
-
-            {registrationError && (
-              <p
-                role="alert"
-                className="mb-4 text-red-600"
-                style={{ color: '#dc2626', fontWeight: 600, marginBottom: '0.75rem' }}
-              >
-                {registrationError}
-              </p>
-            )}
-
-            <button
-              type="submit"
-              disabled={isSubmitting || (session?.user?.role === 'Admin' && (userListStatus !== 'success' || !users.some((user) => user.userId === ownerId)))}
-              className="submit-button"
-            >
-              {isSubmitting ? '登録中...' : 'PCを登録'}
-            </button>
+            {specFields.map(({ id, label, required }) => (
+              <div className="ledger-field" key={id}>
+                <label htmlFor={id}>{label}{required && ' *'}</label>
+                <input {...fields.fieldProps(id, required)} value={specs[id]} required={Boolean(required)}
+                  pattern={id === 'model' ? '.*\\S.*' : undefined}
+                  onChange={(event) => setSpecs({ ...specs, [id]: event.target.value })} />
+                <LedgerFieldError id={id} message={fields.errors[id]} />
+              </div>
+            ))}
+            <OperationWait wait={registrationWait} pending={isSubmitting} message="PCを登録しています。" />
+            {registrationError && <p role="alert" className="ledger-notice ledger-error">{registrationError}</p>}
+            <button type="submit" className="ledger-action ledger-primary"
+              disabled={isSubmitting || (isAdmin && (userListStatus !== 'success' || !hasValidOwner))}>PCを登録</button>
           </form>
         )}
-      </div>
-    </div>
-    </>
+      </section>
+    </main>
   );
-};
-
-export default PCRegisterPage;
+}
