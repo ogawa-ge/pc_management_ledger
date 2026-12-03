@@ -219,6 +219,7 @@ export default function PcDetailPage() {
   const isAdmin = session?.user?.role === 'Admin';
   const isOwner = !!session?.user?.id && session.user.id === pc.ownerId;
   const canReturn = pc.status === 'InUse' && (isOwner || isAdmin);
+  const canEdit = isAdmin || (isOwner && pc.status === 'InUse');
 
   const basicItems = [
     { label: '管理番号', value: pc.pcId },
@@ -260,6 +261,13 @@ export default function PcDetailPage() {
             </span>
           </div>
           <div className="flex items-center gap-3">
+            {canEdit && (
+              <Link href={`/pcs/${encodeURIComponent(pc.pcId)}/edit`}>
+                <Button className="bg-blue-600 hover:bg-blue-700 text-white">
+                  編集
+                </Button>
+              </Link>
+            )}
             {canReturn && (
               <Link href={`/pcs/${encodeURIComponent(pc.pcId)}/return`}>
                 <Button className="bg-amber-600 hover:bg-amber-700 text-white">

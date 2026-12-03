@@ -6,6 +6,7 @@ from src.main import app
 IDEMPOTENT_STATE_CHANGING_ROUTES = {
     ("POST", "/api/pcs"),
     ("POST", "/api/pcs/{pc_id}/return"),
+    ("PATCH", "/api/pcs/{pc_id}"),
     ("PATCH", "/api/pcs/{pc_id}/status"),
 }
 
@@ -30,10 +31,11 @@ def test_every_mutating_route_has_an_explicit_classification():
     assert actual_routes == classified_routes
 
 
-def test_persistent_state_changing_routes_are_fixed_to_three_contract_routes():
+def test_persistent_state_changing_routes_are_fixed_to_four_contract_routes():
     assert IDEMPOTENT_STATE_CHANGING_ROUTES == {
         ("POST", "/api/pcs"),
         ("POST", "/api/pcs/{pc_id}/return"),
+        ("PATCH", "/api/pcs/{pc_id}"),
         ("PATCH", "/api/pcs/{pc_id}/status"),
     }
 

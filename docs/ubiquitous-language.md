@@ -46,7 +46,8 @@ PCの現在の状態を表します。（`status` カラムの値）
 | **Return Record** | 返却記録 | ユーザーがPCを返却した際の記録。 | `ReturnRecords` テーブル |
 | **Condition** | PCの状態 | 返却時のPCの物理的・ソフトウェア的な状態（例: 初期化済み、故障など）。 | `condition` カラム |
 | **Reason** | 返却理由 | PCを返却する理由。 | `reason` カラム |
-| **PC Usage History** | PC利用履歴 | 1台のPCが過去にいつ、誰に、どのようなステータスで利用されていたかの履歴。 | `PCUsageHistories` テーブル |
+| **PC Usage History** | PC利用履歴 | 1台のPCが過去にいつ、誰に、どのようなステータスで利用されていたか、およびステータス更新・基本情報／スペック情報編集の操作履歴。 | `PCUsageHistories` テーブル |
+| **PC Info Update Log** | PC情報更新ログ | PCの基本情報・スペック情報を編集・保存（変更なし保存を含む）した際に `PC Usage History` へ記録される操作ログ。ステータスやオーナーは変化せず、`userId` には操作者IDが記録される。 | `PCUsageHistories` テーブル（`reason = "info_updated"`） |
 
 ## 5. システム・外部連携関連 (System & Integration)
 
