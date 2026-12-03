@@ -41,6 +41,18 @@ class PcParseRequest(BaseApiModel):
     specs_text: str
 
 
+class PcUpdateRequest(BaseApiModel):
+    pc_name: str | None = None
+    os: str | None = None
+    cpu: str | None = None
+    memory: str | None = None
+    storage: str | None = None
+    model: str | None = None
+    serial_number: str | None = None
+    manufacturer: str | None = None
+    gpu: str | None = None
+
+
 class PcReturnRequest(BaseApiModel):
     user_id: str
     return_reason: str

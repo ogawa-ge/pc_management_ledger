@@ -46,6 +46,18 @@ export interface PcStatusUpdateResponse {
   updatedAt: string;
 }
 
+export interface PcUpdatePayload {
+  pcName: string;
+  os: string;
+  cpu: string;
+  memory: string;
+  storage: string;
+  model: string;
+  serialNumber: string;
+  manufacturer: string | null;
+  gpu: string | null;
+}
+
 const MAX_RETRY_SECONDS = 180;
 
 const createIdempotencyKey = (): string => {
@@ -232,6 +244,28 @@ export const updatePCStatus = async (
     }, options);
   } catch (error) {
     console.error('PCステータス更新エラー:', error);
+    throw error;
+  }
+};
+
+// PC基本情報・スペック情報更新（管理者、または自身がオーナーかつ利用中の一般ユーザー）
+export const updatePC = async (
+  pcId: string,
+  payload: PcUpdatePayload,
+  userId: string,
+  options: RetryOptions = {},
+): Promise<PC> => {
+  try {
+    return await requestWithRetry<PC>(`/api/pcs/${encodeURIComponent(pcId)}`, {
+      method: 'PATCH',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${userId}`,
+      },
+      body: JSON.stringify(payload),
+    }, options);
+  } catch (error) {
+    console.error('PC情報更新エラー:', error);
     throw error;
   }
 };

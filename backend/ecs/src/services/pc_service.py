@@ -1,4 +1,4 @@
-from typing import Dict, Any, Optional
+from typing import Dict, Any, List, Optional
 from src.models.pc import Pc, PcRepository
 from src.models.return_record import ReturnRecord, ReturnRecordRepository
 from src.models.usage_history import UsageHistory, UsageHistoryRepository
@@ -9,6 +9,7 @@ from fastapi import HTTPException
 import boto3
 import os
 from boto3.dynamodb.types import TypeSerializer
+from botocore.exceptions import ClientError
 
 from src.services.gemini_service import parse_specs
 from src.services.idempotency_service import IdempotencyService
@@ -214,6 +215,105 @@ def update_pc_status_transaction(
             success_update,
         ]
     )
+    return response
+
+
+def update_pc_info_transaction(
+    current_item: dict[str, Any],
+    actor_user_id: str,
+    is_admin: bool,
+    set_fields: dict[str, str],
+    remove_fields: list[str],
+    owner_name: str | None,
+    idempotency_key: str,
+    owner_request_id: str,
+    started_at: str,
+    client=None,
+) -> dict[str, Any]:
+    """PC基本情報・スペック情報を操作ログ・冪等性更新と同一トランザクションで更新する。"""
+    now = datetime.utcnow().isoformat()
+    pc_id = current_item["pcId"]
+
+    updated = {k: v for k, v in current_item.items() if k not in remove_fields}
+    updated.update(set_fields)
+    updated["updatedAt"] = now
+    response = Pc(**{**updated, "ownerName": owner_name}).model_dump(by_alias=True)
+
+    expression_names: dict[str, str] = {"#updatedAt": "updatedAt"}
+    expression_values: dict[str, dict[str, str]] = {":updatedAt": {"S": now}}
+    set_clauses = ["#updatedAt=:updatedAt"]
+    for index, (field_name, field_value) in enumerate(set_fields.items()):
+        name_alias = f"#s{index}"
+        value_alias = f":s{index}"
+        expression_names[name_alias] = field_name
+        expression_values[value_alias] = {"S": field_value}
+        set_clauses.append(f"{name_alias}={value_alias}")
+
+    update_expression = "SET " + ", ".join(set_clauses)
+    if remove_fields:
+        remove_clauses = []
+        for index, field_name in enumerate(remove_fields):
+            name_alias = f"#r{index}"
+            expression_names[name_alias] = field_name
+            remove_clauses.append(name_alias)
+        update_expression += " REMOVE " + ", ".join(remove_clauses)
+
+    if is_admin:
+        condition_expression = "attribute_exists(pcId)"
+    else:
+        expression_names["#status"] = "status"
+        expression_values[":actor"] = {"S": actor_user_id}
+        expression_values[":inUse"] = {"S": "InUse"}
+        condition_expression = "attribute_exists(pcId) AND ownerId = :actor AND #status = :inUse"
+
+    history_item = {
+        "historyId": str(uuid.uuid4()),
+        "pcId": pc_id,
+        "userId": actor_user_id,
+        "status": current_item.get("status"),
+        "reason": "info_updated",
+        "date": now,
+    }
+    success_update = IdempotencyService().success_update(
+        idempotency_key, owner_request_id, started_at, 200, response
+    )
+
+    try:
+        _dynamodb_client(client).transact_write_items(
+            TransactItems=[
+                {
+                    "Update": {
+                        "TableName": os.getenv("PCS_TABLE_NAME", "PCs"),
+                        "Key": {"pcId": {"S": pc_id}},
+                        "UpdateExpression": update_expression,
+                        "ConditionExpression": condition_expression,
+                        "ExpressionAttributeNames": expression_names,
+                        "ExpressionAttributeValues": expression_values,
+                    }
+                },
+                {
+                    "Put": {
+                        "TableName": os.getenv("USAGE_HISTORY_TABLE_NAME", "PCUsageHistories"),
+                        "Item": _serialize_item(history_item),
+                        "ConditionExpression": "attribute_not_exists(historyId)",
+                    }
+                },
+                success_update,
+            ]
+        )
+    except ClientError as error:
+        if error.response.get("Error", {}).get("Code") == "TransactionCanceledException":
+            reasons = error.response.get("CancellationReasons", [])
+            if reasons and reasons[0].get("Code") == "ConditionalCheckFailed":
+                if not is_admin:
+                    raise HTTPException(
+                        status_code=403, detail="このPCを編集する権限がありません"
+                    ) from error
+                raise HTTPException(
+                    status_code=404, detail=f"PC not found: {pc_id}"
+                ) from error
+        raise
+
     return response
 
 def generate_pc_id(owner_id: str, pc_type: str) -> str:

@@ -8,11 +8,12 @@ from src.services.gemini_service import parse_specs
 from src.services.pc_service import (
     create_pc_transaction,
     return_pc_transaction,
+    update_pc_info_transaction,
     update_pc_status_transaction,
 )
 from src.models.user import UserRepository
 from src.models.return_record import ReturnRecordRepository
-from src.models.pc import PcRepository, Pc, PcCreateRequest, PcParseRequest, PcReturnRequest
+from src.models.pc import PcRepository, Pc, PcCreateRequest, PcParseRequest, PcReturnRequest, PcUpdateRequest
 from src.models.user import User
 from src.db import dynamodb
 from dotenv import load_dotenv
@@ -545,3 +546,97 @@ async def update_pc_status(
             status_code=500,
             detail=f"Failed to update PC status: {str(e)}"
         )
+
+
+_REQUIRED_PC_UPDATE_FIELDS = (
+    ("pc_name", "pcName", "PC名"),
+    ("os", "os", "OS"),
+    ("cpu", "cpu", "CPU"),
+    ("memory", "memory", "メモリ"),
+    ("storage", "storage", "ストレージ"),
+    ("model", "model", "モデル"),
+    ("serial_number", "serialNumber", "シリアル番号"),
+)
+_OPTIONAL_PC_UPDATE_FIELDS = (
+    ("manufacturer", "manufacturer"),
+    ("gpu", "gpu"),
+)
+
+
+@app.patch("/api/pcs/{pc_id}")
+async def update_pc_info_endpoint(
+    pc_id: str,
+    payload: PcUpdateRequest,
+    request: Request,
+    principal: RequestPrincipal = Depends(get_request_principal),
+    user_repository: UserRepository = Depends(get_user_repository),
+    idempotency: IdempotencyService = Depends(get_idempotency_service),
+) -> Any:
+    """
+    PC の基本情報・スペック情報を更新する（管理者、または自身がオーナーかつ利用中の一般ユーザー）
+    """
+    try:
+        set_fields: dict[str, str] = {}
+        remove_fields: list[str] = []
+        missing_labels: list[str] = []
+
+        for attr_name, dynamo_key, label in _REQUIRED_PC_UPDATE_FIELDS:
+            raw_value = getattr(payload, attr_name)
+            stripped = raw_value.strip() if raw_value is not None else ""
+            if not stripped:
+                missing_labels.append(label)
+            else:
+                set_fields[dynamo_key] = stripped
+
+        if missing_labels:
+            raise HTTPException(
+                status_code=400,
+                detail=f"必須項目が入力されていません: {', '.join(missing_labels)}",
+            )
+
+        for attr_name, dynamo_key in _OPTIONAL_PC_UPDATE_FIELDS:
+            raw_value = getattr(payload, attr_name)
+            stripped = raw_value.strip() if raw_value is not None else ""
+            if stripped:
+                set_fields[dynamo_key] = stripped
+            else:
+                remove_fields.append(dynamo_key)
+
+        pc_response = dynamodb.Table(os.getenv("PCS_TABLE_NAME", "PCs")).get_item(
+            Key={"pcId": pc_id}
+        )
+        pc_item = pc_response.get("Item")
+        if not pc_item:
+            raise HTTPException(status_code=404, detail=f"PC not found: {pc_id}")
+
+        is_admin = principal.role == "Admin"
+        owner_id = pc_item.get("ownerId") or pc_item.get("owner_id")
+        if not is_admin and (owner_id != principal.user_id or pc_item.get("status") != "InUse"):
+            raise HTTPException(status_code=403, detail="このPCを編集する権限がありません")
+
+        decision = await claim_idempotent_request(request, "update_pc", idempotency)
+        short_circuit = idempotency_short_circuit(decision)
+        if short_circuit:
+            return short_circuit
+        if not decision.owner_request_id or not decision.started_at:
+            raise HTTPException(status_code=500, detail="Idempotency ownership was not established")
+
+        owner_name = _resolve_owner_name(pc_item, user_repository=user_repository)
+        return update_pc_info_transaction(
+            current_item=pc_item,
+            actor_user_id=principal.user_id,
+            is_admin=is_admin,
+            set_fields=set_fields,
+            remove_fields=remove_fields,
+            owner_name=owner_name,
+            idempotency_key=request.headers["Idempotency-Key"],
+            owner_request_id=decision.owner_request_id,
+            started_at=decision.started_at,
+        )
+    except HTTPException:
+        raise
+    except Exception as e:
+        raise HTTPException(
+            status_code=500,
+            detail=f"Failed to update PC: {e!s}",
+        ) from e
