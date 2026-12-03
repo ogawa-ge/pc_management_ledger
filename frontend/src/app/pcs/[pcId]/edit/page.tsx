@@ -1,22 +1,62 @@
 'use client';
 
-import React, { useState, useEffect, useCallback, useRef } from 'react';
+import { useState, useEffect, useCallback, useRef, type FormEvent } from 'react';
 import Link from 'next/link';
 import { useParams, useRouter } from 'next/navigation';
 import { useSession } from 'next-auth/react';
-import { PC } from '@/types/pc';
-import { Button } from '@/components/ui/button';
-import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
-import { Label } from '@/components/ui/label';
-import { Textarea } from '@/components/ui/textarea';
+import type { PC } from '@/types/pc';
 import TerminalCommand from '@/components/terminal-command';
+import PcListBackLink from '@/components/pc-list-back-link';
 import ECSLoadingState, { useECSLoadingState } from '@/components/ecs-loading-state';
-import { ApiError, PcSpecsError, getPCById, parseSpecs, updatePC } from '@/services/pc-api';
+import { LedgerFieldError, useLedgerFieldErrors } from '@/components/ledger-field-error';
+import { ApiError, type PcSpecsError, getPCById, parseSpecs, updatePC } from '@/services/pc-api';
 import { SPEC_TERMINAL_COMMAND } from '@/lib/spec-terminal-command';
-import { formatSpecValue, getPcTypeDisplay, getStatusColor, getStatusDisplay } from '@/lib/utils';
+import { formatSpecValue, getPcTypeDisplay, getStatusDisplay } from '@/lib/utils';
 
-const INPUT_CLASS =
-  'flex h-10 w-full rounded-md border border-gray-300 bg-white px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500 disabled:opacity-50';
+type EditableSpecKey =
+  | 'pcName'
+  | 'os'
+  | 'cpu'
+  | 'memory'
+  | 'storage'
+  | 'model'
+  | 'serialNumber'
+  | 'manufacturer'
+  | 'gpu';
+
+type EditableSpecs = Record<EditableSpecKey, string>;
+
+const initialSpecs: EditableSpecs = {
+  pcName: '',
+  os: '',
+  cpu: '',
+  memory: '',
+  storage: '',
+  model: '',
+  serialNumber: '',
+  manufacturer: '',
+  gpu: '',
+};
+
+const specFields: ReadonlyArray<{
+  id: EditableSpecKey;
+  label: string;
+  requiredMessage?: string;
+}> = [
+  { id: 'pcName', label: 'PC名', requiredMessage: 'PC名を入力してください。' },
+  { id: 'os', label: 'OS', requiredMessage: 'OSを入力してください。' },
+  { id: 'cpu', label: 'CPU', requiredMessage: 'CPUを入力してください。' },
+  { id: 'memory', label: 'メモリ (GB)', requiredMessage: 'メモリを入力してください。' },
+  { id: 'storage', label: 'ストレージ (GB)', requiredMessage: 'ストレージを入力してください。' },
+  {
+    id: 'model',
+    label: 'モデル',
+    requiredMessage: 'モデル名を入力してください。自動抽出で取得できなかった場合は手動で入力してください。',
+  },
+  { id: 'serialNumber', label: 'シリアル番号', requiredMessage: 'シリアル番号を入力してください。' },
+  { id: 'manufacturer', label: 'メーカー' },
+  { id: 'gpu', label: 'GPU' },
+];
 
 const formatDateTime = (value?: string | null): string => {
   if (!value) return '-';
@@ -39,6 +79,30 @@ const normalizeTextSpec = (value: string | null | undefined): string | null => {
   return trimmed || null;
 };
 
+function OperationWait({
+  wait,
+  pending,
+  message,
+}: {
+  wait: ReturnType<typeof useECSLoadingState>;
+  pending: boolean;
+  message: string;
+}) {
+  return (
+    <>
+      <ECSLoadingState
+        variant="inline"
+        isLoading={wait.isLoading}
+        status={wait.status}
+        remainingSeconds={wait.remainingSeconds}
+      />
+      <div role="status">
+        {pending && !wait.isLoading && <p className="ledger-notice">{message}</p>}
+      </div>
+    </>
+  );
+}
+
 export default function PcEditPage() {
   const params = useParams<{ pcId: string | string[] }>();
   const rawPcId = params?.pcId;
@@ -46,26 +110,20 @@ export default function PcEditPage() {
 
   const { data: session, status: sessionStatus } = useSession();
   const router = useRouter();
-  const ecsLoading = useECSLoadingState();
+  const fields = useLedgerFieldErrors();
   const redirectTimerRef = useRef<number | null>(null);
+
+  const loadWait = useECSLoadingState();
+  const extractionWait = useECSLoadingState();
+  const saveWait = useECSLoadingState();
+  const { onRetryStateChange: onLoadRetry, setIsLoading: setLoadWaiting } = loadWait;
 
   const [pc, setPc] = useState<PC | null>(null);
   const [loading, setLoading] = useState(true);
   const [notFound, setNotFound] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
 
-  // 編集対象9項目（必須7項目 + 任意2項目）
-  const [pcName, setPcName] = useState('');
-  const [os, setOs] = useState('');
-  const [cpu, setCpu] = useState('');
-  const [memory, setMemory] = useState('');
-  const [storage, setStorage] = useState('');
-  const [model, setModel] = useState('');
-  const [serialNumber, setSerialNumber] = useState('');
-  const [manufacturer, setManufacturer] = useState('');
-  const [gpu, setGpu] = useState('');
-
-  // 貼り付け入力欄とスペック再抽出状態
+  const [specs, setSpecs] = useState<EditableSpecs>(initialSpecs);
   const [terminalOutput, setTerminalOutput] = useState('');
   const [isExtracting, setIsExtracting] = useState(false);
   const [extractionMessage, setExtractionMessage] = useState<{
@@ -73,7 +131,6 @@ export default function PcEditPage() {
     text: string;
   } | null>(null);
 
-  // 保存状態
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
   const [saveSuccess, setSaveSuccess] = useState(false);
@@ -92,15 +149,6 @@ export default function PcEditPage() {
     }
   }, [sessionStatus, router]);
 
-  const syncRetryState = useCallback(
-    (retry: { status: 'idle' | 'starting' | 'processing' | 'timeout'; remainingSeconds: number }) => {
-      ecsLoading.setStatus(retry.status === 'idle' ? 'starting' : retry.status);
-      ecsLoading.setRemainingSeconds(retry.remainingSeconds);
-      ecsLoading.setIsLoading(retry.status !== 'idle');
-    },
-    [],
-  );
-
   const fetchPc = useCallback(async () => {
     if (!pcId) {
       setNotFound(true);
@@ -113,19 +161,20 @@ export default function PcEditPage() {
     setNotFound(false);
 
     try {
-      const data = await getPCById(pcId, { onRetryStateChange: syncRetryState });
+      const data = await getPCById(pcId, { onRetryStateChange: onLoadRetry });
       setPc(data);
-      setPcName(data.pcName ?? '');
-      setOs(data.os ?? '');
-      setCpu(data.cpu ?? '');
-      setMemory(data.memory ?? '');
-      setStorage(data.storage ?? '');
-      setModel(data.model ?? '');
-      setSerialNumber(data.serialNumber ?? '');
-      setManufacturer(data.manufacturer ?? '');
-      setGpu(data.gpu ?? '');
+      setSpecs({
+        pcName: data.pcName ?? '',
+        os: data.os ?? '',
+        cpu: data.cpu ?? '',
+        memory: data.memory ?? '',
+        storage: data.storage ?? '',
+        model: data.model ?? '',
+        serialNumber: data.serialNumber ?? '',
+        manufacturer: data.manufacturer ?? '',
+        gpu: data.gpu ?? '',
+      });
     } catch (err) {
-      ecsLoading.setIsLoading(false);
       if (err instanceof ApiError) {
         if (err.status === 404) {
           setNotFound(true);
@@ -136,30 +185,29 @@ export default function PcEditPage() {
         } else if (err.status >= 500) {
           setLoadError('サーバーでエラーが発生しました。しばらく経ってから再試行してください。');
         } else {
-          setLoadError('PC詳細情報の取得に失敗しました。サーバーに一時的に接続できません。');
+          setLoadError('PC詳細情報の取得に失敗しました。時間をおいて再試行してください。');
         }
       } else {
-        setLoadError('PC詳細情報の取得に失敗しました。サーバーに一時的に接続できません。');
+        setLoadError('PC詳細情報の取得に失敗しました。時間をおいて再試行してください。');
       }
     } finally {
+      setLoadWaiting(false);
       setLoading(false);
     }
-  }, [pcId, syncRetryState]);
+  }, [pcId, onLoadRetry, setLoadWaiting]);
 
   useEffect(() => {
     if (sessionStatus === 'authenticated') {
-      fetchPc();
+      void fetchPc();
     }
   }, [sessionStatus, fetchPc]);
 
   const handleExtract = async () => {
     setExtractionMessage(null);
+    fields.clearError('terminalOutput');
 
     if (!terminalOutput.trim()) {
-      setExtractionMessage({
-        type: 'error',
-        text: '貼り付け欄が空です。ターミナルの実行結果を貼り付けてください。',
-      });
+      fields.setError('terminalOutput', 'ターミナルの実行結果を貼り付けてください。');
       return;
     }
 
@@ -167,10 +215,7 @@ export default function PcEditPage() {
     try {
       parsedJson = JSON.parse(terminalOutput);
     } catch {
-      setExtractionMessage({
-        type: 'error',
-        text: '貼り付けた内容がJSONとして解析できません。正しい形式で貼り付けてください。',
-      });
+      fields.setError('terminalOutput', 'JSON形式で貼り付けてください。');
       return;
     }
 
@@ -185,97 +230,98 @@ export default function PcEditPage() {
 
     setIsExtracting(true);
     try {
-      const result = await parseSpecs(terminalOutput, { onRetryStateChange: syncRetryState });
+      const result = await parseSpecs(terminalOutput, {
+        onRetryStateChange: extractionWait.onRetryStateChange,
+      });
 
       if ('error' in result) {
         const errorResult = result as PcSpecsError;
         setExtractionMessage({
           type: 'error',
           text: errorResult.retriesExhausted
-            ? `AIによる自動抽出に失敗しました（${errorResult.error}）。3回再試行しましたが失敗したため、以下のフォームに手動で入力してください。`
-            : `AIによる自動抽出に失敗しました（${errorResult.error}）。`,
+            ? '自動抽出に3回失敗しました。下のフォームに手動で入力してください。'
+            : '自動抽出に失敗しました。貼り付け内容を確認するか、下のフォームに手動で入力してください。',
         });
         return;
       }
 
       // 抽出できた非空項目のみ上書きし、取得できなかった項目の既存入力値は保持する
-      const nextPcName = normalizeTextSpec(result.pcName);
-      const nextOs = normalizeTextSpec(result.os);
-      const nextCpu = normalizeTextSpec(result.cpu);
-      const nextMemory = normalizeDecimalSpec(result.memory);
-      const nextStorage = normalizeDecimalSpec(result.storage);
-      const nextManufacturer = normalizeTextSpec(result.manufacturer);
-      const nextModel = normalizeTextSpec(result.model);
-      const nextGpu = normalizeTextSpec(result.gpu);
-
-      if (nextPcName) setPcName(nextPcName);
-      if (nextOs) setOs(nextOs);
-      if (nextCpu) setCpu(nextCpu);
-      if (nextMemory) setMemory(nextMemory);
-      if (nextStorage) setStorage(nextStorage);
-      if (nextManufacturer) setManufacturer(nextManufacturer);
-      if (nextModel) setModel(nextModel);
-      if (nextGpu) setGpu(nextGpu);
-      if (extractedSerial) setSerialNumber(extractedSerial);
+      setSpecs((prev) => ({
+        pcName: normalizeTextSpec(result.pcName) ?? prev.pcName,
+        os: normalizeTextSpec(result.os) ?? prev.os,
+        cpu: normalizeTextSpec(result.cpu) ?? prev.cpu,
+        memory: normalizeDecimalSpec(result.memory) ?? prev.memory,
+        storage: normalizeDecimalSpec(result.storage) ?? prev.storage,
+        manufacturer: normalizeTextSpec(result.manufacturer) ?? prev.manufacturer,
+        model: normalizeTextSpec(result.model) ?? prev.model,
+        gpu: normalizeTextSpec(result.gpu) ?? prev.gpu,
+        serialNumber: extractedSerial ?? prev.serialNumber,
+      }));
 
       setExtractionMessage({
         type: 'success',
         text: 'スペック情報をフォームに反映しました。内容を確認・調整のうえ保存してください。',
       });
     } catch (err) {
-      ecsLoading.setIsLoading(false);
       console.error('スペック抽出エラー:', err);
       setExtractionMessage({
         type: 'error',
         text:
           err instanceof ApiError && err.detail === 'start_timeout'
             ? err.message
-            : 'AIによる自動抽出中に通信エラーが発生しました。手動で入力してください。',
+            : '自動抽出に失敗しました。通信状況を確認するか、下のフォームに手動で入力してください。',
       });
     } finally {
+      extractionWait.setIsLoading(false);
       setIsExtracting(false);
     }
   };
 
-  const handleSubmit = async (e: React.FormEvent) => {
+  const handleSubmit = async (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     if (!pc || !session?.user?.id || isSubmitting) return;
 
-    const requiredEntries: Array<{ label: string; value: string }> = [
-      { label: 'PC名', value: pcName.trim() },
-      { label: 'OS', value: os.trim() },
-      { label: 'CPU', value: cpu.trim() },
-      { label: 'メモリ', value: memory.trim() },
-      { label: 'ストレージ', value: storage.trim() },
-      { label: 'モデル', value: model.trim() },
-      { label: 'シリアル番号', value: serialNumber.trim() },
-    ];
-    const missingLabels = requiredEntries.filter((entry) => !entry.value).map((entry) => entry.label);
-    if (missingLabels.length > 0) {
-      setSaveError(`必須項目が入力されていません: ${missingLabels.join(', ')}`);
+    fields.resetErrors();
+    setSaveError(null);
+
+    const missingFields = specFields.filter(
+      (field) => field.requiredMessage && !specs[field.id].trim(),
+    );
+    if (missingFields.length > 0) {
+      missingFields.forEach((field) => {
+        if (field.requiredMessage) {
+          fields.setError(field.id, field.requiredMessage);
+        }
+      });
+      setSaveError(
+        `必須項目が入力されていません: ${missingFields.map((field) => field.label).join(', ')}`,
+      );
+      const firstInput = document.getElementById(missingFields[0].id);
+      if (firstInput instanceof HTMLElement) {
+        firstInput.focus();
+      }
       return;
     }
 
     setIsSubmitting(true);
-    setSaveError(null);
     setSaveSuccess(false);
 
     try {
       const updated = await updatePC(
         pc.pcId,
         {
-          pcName: pcName.trim(),
-          os: os.trim(),
-          cpu: cpu.trim(),
-          memory: memory.trim(),
-          storage: storage.trim(),
-          model: model.trim(),
-          serialNumber: serialNumber.trim(),
-          manufacturer: manufacturer.trim() || null,
-          gpu: gpu.trim() || null,
+          pcName: specs.pcName.trim(),
+          os: specs.os.trim(),
+          cpu: specs.cpu.trim(),
+          memory: specs.memory.trim(),
+          storage: specs.storage.trim(),
+          model: specs.model.trim(),
+          serialNumber: specs.serialNumber.trim(),
+          manufacturer: specs.manufacturer.trim() || null,
+          gpu: specs.gpu.trim() || null,
         },
         session.user.id,
-        { onRetryStateChange: syncRetryState },
+        { onRetryStateChange: saveWait.onRetryStateChange },
       );
 
       setPc(updated);
@@ -284,7 +330,6 @@ export default function PcEditPage() {
         router.push(`/pcs/${encodeURIComponent(pc.pcId)}`);
       }, 1500);
     } catch (err) {
-      ecsLoading.setIsLoading(false);
       if (err instanceof ApiError) {
         if (err.status === 400) {
           setSaveError(err.detail || '入力内容を確認してください。');
@@ -299,70 +344,76 @@ export default function PcEditPage() {
         } else if (err.status >= 500) {
           setSaveError('サーバーでエラーが発生しました。しばらく経ってから再試行してください。');
         } else {
-          setSaveError('PC情報の更新に失敗しました。サーバーに一時的に接続できません。');
+          setSaveError('PC情報の更新に失敗しました。時間をおいて再試行してください。');
         }
       } else {
-        setSaveError('PC情報の更新に失敗しました。サーバーに一時的に接続できません。');
+        setSaveError('PC情報の更新に失敗しました。時間をおいて再試行してください。');
       }
     } finally {
+      saveWait.setIsLoading(false);
       setIsSubmitting(false);
     }
   };
-
-  if (sessionStatus === 'loading' || loading) {
-    return (
-      <>
-        <ECSLoadingState
-          isLoading={ecsLoading.isLoading}
-          status={ecsLoading.status}
-          remainingSeconds={ecsLoading.remainingSeconds}
-        />
-        <div className="p-8 text-center">読み込み中です...</div>
-      </>
-    );
-  }
 
   if (sessionStatus === 'unauthenticated') {
     return null;
   }
 
+  const detailHref = pcId ? `/pcs/${encodeURIComponent(pcId)}` : '/pcs';
+
+  if (sessionStatus === 'loading' || loading) {
+    return (
+      <main className="ledger-page ledger-narrow">
+        <header className="ledger-header">
+          <h1>PC情報編集</h1>
+          <p className="ledger-description">PCの基本情報・スペック情報を読み込んでいます。</p>
+          <div className="ledger-actions">
+            <PcListBackLink />
+          </div>
+        </header>
+        <section className="ledger-panel">
+          <OperationWait wait={loadWait} pending={true} message="PC情報を読み込んでいます。" />
+        </section>
+      </main>
+    );
+  }
+
   if (notFound) {
     return (
-      <div className="container mx-auto max-w-2xl p-8 text-center space-y-4">
-        <h1 className="text-2xl font-bold text-gray-900">PCが見つかりません</h1>
-        <p className="text-gray-600">
-          指定された PC（{pcId || '-'}）は見つかりませんでした。管理番号をご確認のうえ、一覧から再度選択してください。
-        </p>
-        <div>
-          <Link href="/pcs">
-            <Button variant="outline" className="">
-              PC一覧に戻る
-            </Button>
-          </Link>
-        </div>
-      </div>
+      <main className="ledger-page ledger-narrow">
+        <header className="ledger-header">
+          <h1>PCが見つかりません</h1>
+          <p className="ledger-description">
+            指定された PC（{pcId || '-'}）は見つかりませんでした。管理番号をご確認のうえ、全PC一覧から再度選択してください。
+          </p>
+          <div className="ledger-actions">
+            <PcListBackLink />
+          </div>
+        </header>
+      </main>
     );
   }
 
   if (loadError || !pc) {
     return (
-      <div className="flex flex-col items-center justify-center min-h-[50vh] space-y-4 p-8 text-center">
-        <p className="text-red-600 font-medium">{loadError || 'PC詳細情報の取得に失敗しました。'}</p>
-        <div className="flex gap-3">
-          <Button
-            onClick={() => fetchPc()}
-            variant="outline"
-            className="border-red-600 text-red-600 hover:bg-red-50"
-          >
-            再試行
-          </Button>
-          <Link href="/pcs">
-            <Button variant="outline" className="">
-              PC一覧に戻る
-            </Button>
-          </Link>
-        </div>
-      </div>
+      <main className="ledger-page ledger-narrow">
+        <header className="ledger-header">
+          <h1>PC情報編集</h1>
+          <div className="ledger-actions">
+            <PcListBackLink />
+          </div>
+        </header>
+        <section className="ledger-panel">
+          <p role="alert" className="ledger-notice ledger-error">
+            {loadError || 'PC詳細情報の取得に失敗しました。'}
+          </p>
+          <div className="ledger-actions">
+            <button type="button" className="ledger-action" onClick={() => void fetchPc()}>
+              再試行
+            </button>
+          </div>
+        </section>
+      </main>
     );
   }
 
@@ -372,23 +423,25 @@ export default function PcEditPage() {
 
   if (!canEdit) {
     return (
-      <div className="container mx-auto max-w-2xl p-8 text-center space-y-4">
-        <h1 className="text-2xl font-bold text-gray-900">PC情報の編集 - {pc.pcId}</h1>
-        <p role="alert" className="text-red-600 font-medium">
-          このPCを編集する権限がありません。
-        </p>
-        <div>
-          <Link href={`/pcs/${encodeURIComponent(pc.pcId)}`}>
-            <Button variant="outline" className="">
+      <main className="ledger-page ledger-narrow">
+        <header className="ledger-header">
+          <h1>PC情報編集 - {pc.pcId}</h1>
+          <div className="ledger-actions">
+            <Link href={detailHref} className="ledger-action">
               PC詳細に戻る
-            </Button>
-          </Link>
-        </div>
-      </div>
+            </Link>
+            <PcListBackLink />
+          </div>
+        </header>
+        <section className="ledger-panel">
+          <p role="alert" className="ledger-notice ledger-error">
+            このPCを編集する権限がありません。
+          </p>
+        </section>
+      </main>
     );
   }
 
-  const detailHref = `/pcs/${encodeURIComponent(pc.pcId)}`;
   const readonlyItems = [
     { label: '管理番号', value: pc.pcId },
     { label: 'PC種別', value: getPcTypeDisplay(pc.type) },
@@ -398,258 +451,130 @@ export default function PcEditPage() {
   ];
 
   return (
-    <>
-      <ECSLoadingState
-        isLoading={ecsLoading.isLoading}
-        status={ecsLoading.status}
-        remainingSeconds={ecsLoading.remainingSeconds}
-      />
-      <div className="container mx-auto max-w-4xl p-6 space-y-6">
-        <div className="flex flex-wrap justify-between items-center gap-4">
-          <div className="flex items-center gap-3">
-            <h1 className="text-3xl font-bold text-gray-900">PC情報編集 - {pc.pcId}</h1>
-            <span
-              className={`px-3 py-1 inline-flex text-sm leading-5 font-semibold rounded-full ${getStatusColor(
-                pc.status,
-              )}`}
-            >
-              {getStatusDisplay(pc.status)}
-            </span>
-          </div>
-          <Link href={detailHref}>
-            <Button variant="outline" className="" disabled={isSubmitting}>
-              PC詳細に戻る
-            </Button>
+    <main className="ledger-page ledger-narrow">
+      <header className="ledger-header">
+        <h1>PC情報編集 - {pc.pcId}</h1>
+        <p className="ledger-description">
+          登録済みのPC基本情報・スペック情報を修正して保存できます。ターミナル出力から再抽出して反映することも可能です。
+        </p>
+        <div className="ledger-actions">
+          <Link href={detailHref} className="ledger-action">
+            PC詳細に戻る
           </Link>
+          <PcListBackLink />
         </div>
+      </header>
 
-        <Card className="">
-          <CardHeader className="">
-            <CardTitle className="text-xl">管理情報（変更不可）</CardTitle>
-          </CardHeader>
-          <CardContent className="">
-            <dl className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
-              {readonlyItems.map((item) => (
-                <div key={item.label} className="border-b border-gray-100 pb-2">
-                  <dt className="text-xs font-medium text-gray-500">{item.label}</dt>
-                  <dd className="mt-1 text-sm font-medium text-gray-900">{formatSpecValue(item.value)}</dd>
-                </div>
-              ))}
-            </dl>
-          </CardContent>
-        </Card>
-
-        <Card className="">
-          <CardHeader className="">
-            <CardTitle className="text-xl">ターミナル出力からスペック再抽出（任意）</CardTitle>
-          </CardHeader>
-          <CardContent className="space-y-4">
-            <p className="text-sm text-gray-600">
-              以下のコマンドを PowerShell に貼り付けて実行し、出力された JSON を貼り付けるとスペック情報を自動入力できます（取得できなかった項目の現在の入力値は保持されます）。
-            </p>
-            <TerminalCommand command={SPEC_TERMINAL_COMMAND} />
-            <div className="space-y-2">
-              <Label htmlFor="terminalOutput" className="block">
-                ターミナル実行結果（JSON）
-              </Label>
-              <Textarea
-                id="terminalOutput"
-                value={terminalOutput}
-                onChange={(e) => setTerminalOutput(e.target.value)}
-                rows={5}
-                disabled={isExtracting || isSubmitting}
-                placeholder="ここにコマンドの実行結果（JSON）を貼り付けてください"
-                className="font-mono"
-              />
+      <section className="ledger-panel">
+        <h2>管理情報（変更不可）</h2>
+        <div className="ledger-actions">
+          <span className="ledger-badge">{getStatusDisplay(pc.status)}</span>
+        </div>
+        <dl className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4 m-0">
+          {readonlyItems.map((item) => (
+            <div key={item.label} className="border-b border-slate-200 pb-2">
+              <dt className="text-xs font-semibold text-slate-600">{item.label}</dt>
+              <dd className="mt-1 text-sm font-medium m-0">{formatSpecValue(item.value)}</dd>
             </div>
-            <div className="flex items-center gap-3">
-              <Button
-                type="button"
-                onClick={handleExtract}
-                disabled={isExtracting || isSubmitting}
-                aria-busy={isExtracting}
-                className=""
-              >
-                {isExtracting ? '抽出中...' : 'スペックを抽出'}
-              </Button>
-            </div>
-            {extractionMessage && (
-              <div
-                role="alert"
-                aria-live="polite"
-                className={`p-3 rounded text-sm ${
-                  extractionMessage.type === 'success'
-                    ? 'bg-green-100 text-green-800'
-                    : 'bg-red-100 text-red-800'
-                }`}
-              >
-                {extractionMessage.text}
-              </div>
-            )}
-          </CardContent>
-        </Card>
+          ))}
+        </dl>
+      </section>
 
-        <Card className="">
-          <CardHeader className="">
-            <CardTitle className="text-xl">基本情報・スペック情報</CardTitle>
-          </CardHeader>
-          <CardContent className="">
-            {saveSuccess && (
-              <div role="status" className="p-3 mb-4 rounded text-sm bg-green-100 text-green-800">
-                PC情報を更新しました。PC詳細画面へ戻ります...
-              </div>
-            )}
-            {saveError && (
-              <div role="alert" className="p-3 mb-4 rounded text-sm bg-red-100 text-red-800">
-                {saveError}
-              </div>
-            )}
-            <form onSubmit={handleSubmit} noValidate className="space-y-4">
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                <div>
-                  <Label htmlFor="pcName" className="block mb-1">
-                    PC名 <span className="text-red-600">*</span>
-                  </Label>
-                  <input
-                    id="pcName"
-                    type="text"
-                    value={pcName}
-                    onChange={(e) => setPcName(e.target.value)}
-                    disabled={isSubmitting}
-                    required
-                    className={INPUT_CLASS}
-                  />
-                </div>
-                <div>
-                  <Label htmlFor="os" className="block mb-1">
-                    OS <span className="text-red-600">*</span>
-                  </Label>
-                  <input
-                    id="os"
-                    type="text"
-                    value={os}
-                    onChange={(e) => setOs(e.target.value)}
-                    disabled={isSubmitting}
-                    required
-                    className={INPUT_CLASS}
-                  />
-                </div>
-                <div>
-                  <Label htmlFor="cpu" className="block mb-1">
-                    CPU <span className="text-red-600">*</span>
-                  </Label>
-                  <input
-                    id="cpu"
-                    type="text"
-                    value={cpu}
-                    onChange={(e) => setCpu(e.target.value)}
-                    disabled={isSubmitting}
-                    required
-                    className={INPUT_CLASS}
-                  />
-                </div>
-                <div>
-                  <Label htmlFor="memory" className="block mb-1">
-                    メモリ (GB) <span className="text-red-600">*</span>
-                  </Label>
-                  <input
-                    id="memory"
-                    type="text"
-                    value={memory}
-                    onChange={(e) => setMemory(e.target.value)}
-                    disabled={isSubmitting}
-                    required
-                    className={INPUT_CLASS}
-                  />
-                </div>
-                <div>
-                  <Label htmlFor="storage" className="block mb-1">
-                    ストレージ (GB) <span className="text-red-600">*</span>
-                  </Label>
-                  <input
-                    id="storage"
-                    type="text"
-                    value={storage}
-                    onChange={(e) => setStorage(e.target.value)}
-                    disabled={isSubmitting}
-                    required
-                    className={INPUT_CLASS}
-                  />
-                </div>
-                <div>
-                  <Label htmlFor="model" className="block mb-1">
-                    モデル <span className="text-red-600">*</span>
-                  </Label>
-                  <input
-                    id="model"
-                    type="text"
-                    value={model}
-                    onChange={(e) => setModel(e.target.value)}
-                    disabled={isSubmitting}
-                    required
-                    className={INPUT_CLASS}
-                  />
-                </div>
-                <div>
-                  <Label htmlFor="serialNumber" className="block mb-1">
-                    シリアル番号 <span className="text-red-600">*</span>
-                  </Label>
-                  <input
-                    id="serialNumber"
-                    type="text"
-                    value={serialNumber}
-                    onChange={(e) => setSerialNumber(e.target.value)}
-                    disabled={isSubmitting}
-                    required
-                    className={INPUT_CLASS}
-                  />
-                </div>
-                <div>
-                  <Label htmlFor="manufacturer" className="block mb-1">
-                    メーカー
-                  </Label>
-                  <input
-                    id="manufacturer"
-                    type="text"
-                    value={manufacturer}
-                    onChange={(e) => setManufacturer(e.target.value)}
-                    disabled={isSubmitting}
-                    className={INPUT_CLASS}
-                  />
-                </div>
-                <div className="sm:col-span-2">
-                  <Label htmlFor="gpu" className="block mb-1">
-                    GPU
-                  </Label>
-                  <input
-                    id="gpu"
-                    type="text"
-                    value={gpu}
-                    onChange={(e) => setGpu(e.target.value)}
-                    disabled={isSubmitting}
-                    className={INPUT_CLASS}
-                  />
-                </div>
-              </div>
+      <section className="ledger-panel">
+        <h2>スペックを自動再抽出（任意）</h2>
+        <p className="ledger-description">
+          PowerShellで次のコマンドを実行し、結果を貼り付けてください。取得できなかった項目の現在の入力値は保持されます。
+        </p>
+        <TerminalCommand command={SPEC_TERMINAL_COMMAND} />
+        <div className="ledger-field">
+          <label htmlFor="terminalOutput">ターミナルの実行結果（JSON）</label>
+          <textarea
+            {...fields.fieldProps('terminalOutput')}
+            value={terminalOutput}
+            onChange={(e) => setTerminalOutput(e.target.value)}
+            rows={5}
+            disabled={isExtracting || isSubmitting}
+            placeholder="ここにコマンドの実行結果（JSON）を貼り付けてください"
+          />
+          <LedgerFieldError id="terminalOutput" message={fields.errors.terminalOutput} />
+          <button
+            type="button"
+            className="ledger-action"
+            onClick={handleExtract}
+            disabled={isExtracting || isSubmitting}
+            aria-busy={isExtracting}
+          >
+            {isExtracting ? '抽出中...' : 'スペックを抽出'}
+          </button>
+        </div>
+        <OperationWait
+          wait={extractionWait}
+          pending={isExtracting}
+          message="PCのスペックを抽出しています。"
+        />
+        {extractionMessage && (
+          <p
+            role={extractionMessage.type === 'error' ? 'alert' : 'status'}
+            className={`ledger-notice ${
+              extractionMessage.type === 'error' ? 'ledger-error' : 'ledger-success'
+            }`}
+          >
+            {extractionMessage.text}
+          </p>
+        )}
+      </section>
 
-              <div className="flex flex-wrap items-center gap-3 pt-2">
-                <Button type="submit" disabled={isSubmitting || saveSuccess} className="">
-                  {isSubmitting ? '保存中...' : '変更を保存'}
-                </Button>
-                <Button
-                  type="button"
-                  variant="outline"
+      <section className="ledger-panel">
+        <h2>基本情報・スペック情報</h2>
+        <p className="ledger-description">抽出結果は編集できます。* は必須項目です。</p>
+        {saveSuccess ? (
+          <p role="status" className="ledger-notice ledger-success">
+            PC情報を更新しました。PC詳細画面へ移動します。
+          </p>
+        ) : (
+          <form onSubmit={handleSubmit} noValidate>
+            {specFields.map(({ id, label, requiredMessage }) => (
+              <div className="ledger-field" key={id}>
+                <label htmlFor={id}>
+                  {label}
+                  {requiredMessage && ' *'}
+                </label>
+                <input
+                  {...fields.fieldProps(id, requiredMessage)}
+                  type="text"
+                  value={specs[id]}
+                  required={Boolean(requiredMessage)}
                   disabled={isSubmitting}
-                  onClick={() => router.push(detailHref)}
-                  className=""
-                >
-                  キャンセル
-                </Button>
+                  onChange={(e) => setSpecs((prev) => ({ ...prev, [id]: e.target.value }))}
+                />
+                <LedgerFieldError id={id} message={fields.errors[id]} />
               </div>
-            </form>
-          </CardContent>
-        </Card>
-      </div>
-    </>
+            ))}
+            <OperationWait
+              wait={saveWait}
+              pending={isSubmitting}
+              message="PC情報を保存しています。"
+            />
+            {saveError && (
+              <p role="alert" className="ledger-notice ledger-error">
+                {saveError}
+              </p>
+            )}
+            <div className="ledger-actions">
+              <button
+                type="submit"
+                className="ledger-action ledger-primary"
+                disabled={isSubmitting}
+              >
+                {isSubmitting ? '保存中...' : '変更を保存'}
+              </button>
+              <Link href={detailHref} className="ledger-action">
+                キャンセル
+              </Link>
+            </div>
+          </form>
+        )}
+      </section>
+    </main>
   );
 }
