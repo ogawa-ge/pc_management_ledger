@@ -12,6 +12,7 @@ export interface PcSpecs {
   model?: string | null;
   gpu?: string | null;
   pcName?: string | null;
+  serialNumber?: string | null;
 }
 
 // parse-specsが失敗した場合のレスポンス（FR-007: 3回リトライ後もエラーの場合 retriesExhausted が true になる）
@@ -131,6 +132,7 @@ export class ApiError extends Error {
     message: string,
     public readonly status: number,
     public readonly detail?: string,
+    public readonly existingPcId?: string,
   ) {
     super(message);
     this.name = 'ApiError';
@@ -139,13 +141,15 @@ export class ApiError extends Error {
 
 const throwApiError = async (response: Response): Promise<never> => {
   let detail: string | undefined;
+  let existingPcId: string | undefined;
   try {
     const body = await response.json();
     detail = typeof body.detail === 'string' ? body.detail : undefined;
+    existingPcId = typeof body.existingPcId === 'string' ? body.existingPcId : undefined;
   } catch {
     detail = undefined;
   }
-  throw new ApiError(detail || `HTTP error! status: ${response.status}`, response.status, detail);
+  throw new ApiError(detail || `HTTP error! status: ${response.status}`, response.status, detail, existingPcId);
 };
 
 // PCスペック解析（貼り付けられたターミナル出力からAIで抽出、DBへの書き込みは行わない）

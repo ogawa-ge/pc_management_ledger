@@ -26,6 +26,35 @@ def _dynamodb_client(client=None):
     return client or boto3.client("dynamodb")
 
 
+def normalize_serial_number(value: str | None) -> str | None:
+    if value is None:
+        return None
+    stripped = value.strip()
+    return stripped or None
+
+
+def serial_number_match_key(value: str) -> str:
+    return value.strip().upper()
+
+
+def find_pc_id_by_serial_number(serial_number: str, table=None) -> str | None:
+    pcs_table = table or boto3.resource("dynamodb").Table(os.getenv("PCS_TABLE_NAME", "PCs"))
+    scan_kwargs: dict[str, Any] = {"ProjectionExpression": "pcId, serialNumber"}
+    target_key = serial_number_match_key(serial_number)
+    matched_pc_ids: list[str] = []
+    while True:
+        response = pcs_table.scan(**scan_kwargs)
+        for item in response.get("Items", []):
+            registered_serial_number = item.get("serialNumber")
+            if registered_serial_number and serial_number_match_key(registered_serial_number) == target_key:
+                matched_pc_ids.append(item["pcId"])
+        last_evaluated_key = response.get("LastEvaluatedKey")
+        if not last_evaluated_key:
+            break
+        scan_kwargs["ExclusiveStartKey"] = last_evaluated_key
+    return min(matched_pc_ids) if matched_pc_ids else None
+
+
 def create_pc_transaction(
     owner_id: str,
     specs_text: Optional[str],
@@ -36,6 +65,7 @@ def create_pc_transaction(
     client=None,
     **structured_specs: Any,
 ) -> Dict[str, Any]:
+    serial_number = normalize_serial_number(structured_specs.pop("serial_number", None))
     parsed_specs = structured_specs if structured_specs else (parse_specs(specs_text) if specs_text else {})
     pc_id = generate_pc_id(owner_id, pc_type)
     now = datetime.utcnow().isoformat()
@@ -53,7 +83,7 @@ def create_pc_transaction(
         "manufacturer": parsed_specs.get("manufacturer"),
         "model": parsed_specs.get("model") or "Unknown",
         "gpu": parsed_specs.get("gpu"),
-        "serialNumber": parsed_specs.get("serial_number"),
+        "serialNumber": serial_number,
         "createdAt": now,
         "updatedAt": now,
     }

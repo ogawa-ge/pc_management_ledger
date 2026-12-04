@@ -7,6 +7,8 @@ import uuid
 from src.services.gemini_service import parse_specs
 from src.services.pc_service import (
     create_pc_transaction,
+    find_pc_id_by_serial_number,
+    normalize_serial_number,
     return_pc_transaction,
     update_pc_info_transaction,
     update_pc_status_transaction,
@@ -305,6 +307,17 @@ async def create_pc_endpoint(
         if not decision.owner_request_id or not decision.started_at:
             raise HTTPException(status_code=500, detail="Idempotency ownership was not established")
 
+        serial_number = normalize_serial_number(payload.serial_number)
+        serial_number_spec = {"serial_number": serial_number} if serial_number else {}
+        if serial_number:
+            existing_pc_id = find_pc_id_by_serial_number(serial_number)
+            if existing_pc_id:
+                return JSONResponse(
+                    status_code=409,
+                    headers={"Cache-Control": "no-store"},
+                    content={"detail": "duplicate_serial_number", "existingPcId": existing_pc_id},
+                )
+
         structured_specs = {
             field: getattr(payload, field)
             for field in ("pc_name", "cpu", "memory", "storage", "os", "manufacturer", "model", "gpu")
@@ -319,6 +332,7 @@ async def create_pc_endpoint(
                 decision.owner_request_id,
                 decision.started_at,
                 **structured_specs,
+                **serial_number_spec,
             )
 
         return create_pc_transaction(
@@ -328,6 +342,7 @@ async def create_pc_endpoint(
             request.headers["Idempotency-Key"],
             decision.owner_request_id,
             decision.started_at,
+            **serial_number_spec,
         )
     except HTTPException:
         raise

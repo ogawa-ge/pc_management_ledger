@@ -1,25 +1,61 @@
 'use client';
 
-import { useEffect } from 'react';
+import { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { signOut, useSession } from 'next-auth/react';
 import { PcListState, PcListTable, usePcList } from '@/components/pc-list-state';
 import { formatSpecValue, getStatusDisplay } from '@/lib/utils';
+import { matchesSerialNumber, toSerialNumberMatchKey } from '@/lib/bios-serial-number';
+import type { PC } from '@/types/pc';
 
-const columns = ['管理番号', 'ユーザー', 'モデル名', 'ステータス', '操作'];
+const columns = ['管理番号', 'ユーザー', 'モデル名', 'シリアル番号', 'ステータス', '操作'];
 
 export default function PcsPage() {
   const { data: session, status } = useSession();
   const router = useRouter();
   const list = usePcList(undefined, status === 'authenticated');
   const isAdmin = session?.user?.role === 'Admin';
+  const [serialNumberQuery, setSerialNumberQuery] = useState('');
 
   useEffect(() => {
     if (status === 'unauthenticated') router.push('/login');
   }, [status, router]);
 
   if (status === 'unauthenticated') return null;
+
+  const renderSearchableTable = (pcs: PC[]) => {
+    const isFiltering = Boolean(toSerialNumberMatchKey(serialNumberQuery));
+    const matchedPcs = pcs.filter((pc) => matchesSerialNumber(pc.serialNumber, serialNumberQuery));
+    return (
+      <>
+        <div className="ledger-field">
+          <label htmlFor="serialNumberQuery">シリアル番号で検索</label>
+          <input id="serialNumberQuery" type="search" value={serialNumberQuery}
+            onChange={(event) => setSerialNumberQuery(event.target.value)} />
+        </div>
+        <div role="status">
+          {isFiltering && (matchedPcs.length > 0
+            ? <p className="ledger-notice">{matchedPcs.length}件が一致しました。</p>
+            : <p className="ledger-notice">該当するPCがありません。</p>)}
+        </div>
+        {matchedPcs.length > 0 && (
+          <PcListTable label="全PC一覧の表" columns={columns}>
+            {matchedPcs.map((pc) => (
+              <tr key={pc.pcId}>
+                <th scope="row">{pc.pcId}</th>
+                <td>{pc.ownerName || '未割り当て'}</td>
+                <td>{formatSpecValue(pc.model)}</td>
+                <td>{formatSpecValue(pc.serialNumber)}</td>
+                <td><span className="ledger-badge">{getStatusDisplay(pc.status)}</span></td>
+                <td><Link href={`/pcs/${pc.pcId}`} prefetch={false}>詳細</Link></td>
+              </tr>
+            ))}
+          </PcListTable>
+        )}
+      </>
+    );
+  };
 
   return (
     <main className="ledger-page">
@@ -48,19 +84,7 @@ export default function PcsPage() {
       </header>
       {status === 'loading' ? <p role="status" className="ledger-notice">ログイン状態を確認しています。</p> : (
         <PcListState list={list} label="全PC一覧" emptyMessage="登録されているPCはありません。" allowRetry
-          renderTable={(pcs) => (
-            <PcListTable label="全PC一覧の表" columns={columns}>
-              {pcs.map((pc) => (
-                <tr key={pc.pcId}>
-                  <th scope="row">{pc.pcId}</th>
-                  <td>{pc.ownerName || '未割り当て'}</td>
-                  <td>{formatSpecValue(pc.model)}</td>
-                  <td><span className="ledger-badge">{getStatusDisplay(pc.status)}</span></td>
-                  <td><Link href={`/pcs/${pc.pcId}`} prefetch={false}>詳細</Link></td>
-                </tr>
-              ))}
-            </PcListTable>
-          )}
+          renderTable={renderSearchableTable}
         />
       )}
     </main>
