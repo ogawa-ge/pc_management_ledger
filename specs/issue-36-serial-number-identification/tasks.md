@@ -109,7 +109,7 @@ description: "Issue #36 シリアル番号によるPC個体識別と返却・保
 
 - [X] T021 `backend/ecs` で `pytest` と `ruff check .` を実行し、既存テストを含め全件成功することを確認する
 - [X] T022 `frontend` で `npm run build` を実行し、型エラー・ビルドエラーがないことを確認する
-- [ ] T023 [quickstart.md](./quickstart.md) の「3-A. ローカル検証」（書き込みなし）をマージ前に実施し、結果（管理番号と OK / NG のみ。実シリアル番号は記載しない）を `specs/issue-36-serial-number-identification/quickstart.md` の末尾に検証記録として追記する
+- [X] T023 [quickstart.md](./quickstart.md) の「3-A. ローカル検証」（書き込みなし）をマージ前に実施し、結果（管理番号と OK / NG のみ。実シリアル番号は記載しない）を `specs/issue-36-serial-number-identification/quickstart.md` の末尾に検証記録として追記する
 - [ ] T025 マージ・デプロイ後に [quickstart.md](./quickstart.md) の「3-B. 本番検証」を実施し、結果を同ファイル末尾の検証記録に追記する
 - [X] T024 変更ファイルが plan.md「Project Structure」の範囲（`backend/ecs/src/main.py`、`backend/ecs/src/models/pc.py`、`backend/ecs/src/services/pc_service.py`、`backend/ecs/tests/test_pc_serial_number_api.py`、`frontend/src/lib/bios-serial-number.ts`、`frontend/src/services/pc-api.ts`、`frontend/src/app/pcs/register/page.tsx`、`frontend/src/app/pcs/page.tsx`、`docs/ubiquitous-language.md`）に限られていることを `git diff --stat main` で確認する（厳格なスコープ制限）
 
