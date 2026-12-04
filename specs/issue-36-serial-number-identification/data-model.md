@@ -46,7 +46,7 @@
 | 項目 | 内容 |
 |---|---|
 | `serialNumberQuery` | 検索欄の入力値（state）。正規化後に空なら絞り込みなし（全件表示） |
-| 判定 | `normalize(pc.serialNumber)` が `normalize(serialNumberQuery)` を部分文字列として含む |
+| 判定 | `pc.serialNumber` の比較用キー（前後空白除去 + 大文字化）が、`serialNumberQuery` の比較用キーを部分文字列として含む |
 
 ## 状態遷移
 

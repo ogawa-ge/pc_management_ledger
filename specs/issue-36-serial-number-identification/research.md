@@ -54,7 +54,7 @@
 
 ## R-006: PC 一覧画面でのシリアル番号検索
 
-- **Decision**: PC 一覧画面（`frontend/src/app/pcs/page.tsx`）に「シリアル番号で検索」入力欄を追加し、取得済みの全件リストをクライアント側で絞り込む（前後空白除去 + 大文字化した部分一致）。一覧表に「シリアル番号」列を追加する。0 件時は「該当するPCがありません。」を表示し、入力を空にすると全件表示に戻す。検索ロジックは `frontend/src/lib/bios-serial-number.ts` の `normalizeSerialNumber` / `matchesSerialNumber` を利用する。
+- **Decision**: PC 一覧画面（`frontend/src/app/pcs/page.tsx`）に「シリアル番号で検索」入力欄を追加し、取得済みの全件リストをクライアント側で絞り込む（前後空白除去 + 大文字化した部分一致）。一覧表に「シリアル番号」列を追加する。0 件時は「該当するPCがありません。」を表示し、入力を空にすると全件表示に戻す。検索ロジックは `frontend/src/lib/bios-serial-number.ts` の `toSerialNumberMatchKey` / `matchesSerialNumber` を利用する。
 - **Rationale**: 一覧 API（`GET /api/pcs`）は既に全件を返しており、数百台規模ではクライアント側絞り込みが最も単純で、API 契約・バックエンドの変更が不要。入力ごとに再描画のみで即時に結果が出るため SC-002（30 秒以内の特定）を満たす。
 - **Alternatives considered**:
   - `GET /api/pcs?serialNumber=` のサーバー側検索 → API 変更が増え、ECS 呼び出し（コールドスタート）を伴うため体験が悪化する。却下。

@@ -84,7 +84,7 @@ backend/ecs/
     └── test_pc_serial_number_api.py     # 新規: 登録時保存・未設定・重複 409・REPLAY 非誤検知
 
 frontend/src/
-├── lib/bios-serial-number.ts            # 新規: extractBiosSerialNumber / normalizeSerialNumber / matchesSerialNumber
+├── lib/bios-serial-number.ts            # 新規: extractBiosSerialNumber / toSerialNumberMatchKey / matchesSerialNumber
 ├── services/pc-api.ts                   # PcSpecs.serialNumber、ApiError.existingPcId
 └── app/pcs/
     ├── register/page.tsx                # シリアル番号欄、自動入力、重複エラー表示
