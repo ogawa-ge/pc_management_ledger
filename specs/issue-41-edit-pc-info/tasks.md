@@ -102,7 +102,7 @@ description: "Task list for Issue #41: PC詳細画面からのPC基本情報・�
 
 - [X] T015 `backend/ecs` で `pytest` 全テストスイートを実行し、新規テストおよび既存テストが全件パスすることを確認する（`backend/ecs/tests/`）
 - [X] T016 `frontend` で `npm run build` を実行し、TypeScript 型エラーおよび Next.js ビルドエラーがないことを確認する（`frontend/`）
-- [ ] T017 [quickstart.md](quickstart.md) の検証手順に沿って動作確認を行い、`git status` / `git diff --stat` で `plan.md` 記載のスコープ外ファイル（`frontend/src/app/pcs/register/page.tsx` 等）に変更がないことを確認する（スコープ確認済み・ブラウザ実機確認はユーザー実施待ち）
+- [X] T017 [quickstart.md](quickstart.md) の検証手順に沿って動作確認を行い、`git status` / `git diff --stat` で `plan.md` 記載のスコープ外ファイル（`frontend/src/app/pcs/register/page.tsx` 等）に変更がないことを確認する（本番実機確認・スコープ確認完了）
 
 ---
 
