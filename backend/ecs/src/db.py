@@ -10,5 +10,5 @@ region = os.getenv('AWS_REGION', os.getenv('AWS_DEFAULT_REGION', 'ap-northeast-1
 dynamodb = boto3.resource('dynamodb', region_name=region)
 
 def get_db():
-    """DynamoDBのpcsテーブルを返す"""
-    return dynamodb.Table('pcs')
+    """DynamoDBのPCsテーブルを返す"""
+    return dynamodb.Table(os.getenv("PCS_TABLE_NAME", "PCs"))

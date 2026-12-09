@@ -1,5 +1,7 @@
 from typing import Optional, List
-from datetime import datetime
+from datetime import datetime, timezone
+from boto3.dynamodb.conditions import Key
+from pydantic.alias_generators import to_camel
 from src.db import get_db
 from src.models.base import BaseApiModel
 
@@ -60,17 +62,18 @@ class PcReturnRequest(BaseApiModel):
 
 
 class PcRepository:
-    def __init__(self):
-        self.table = get_db()["pcs"]
+    def __init__(self, table=None):
+        self.table = table if table is not None else get_db()
 
     def create_pc(self, pc: Pc) -> Pc:
         """PCを新規作成"""
-        self.table.put_item(Item=pc.dict())
+        item = pc.model_dump(by_alias=True, exclude_none=True, exclude={"owner_name"})
+        self.table.put_item(Item=item)
         return pc
 
     def get_pc_by_id(self, pc_id: str) -> Optional[Pc]:
         """PC IDでPCを取得"""
-        response = self.table.get_item(Key={"pc_id": pc_id})
+        response = self.table.get_item(Key={"pcId": pc_id})
         if "Item" in response:
             return Pc(**response["Item"])
         return None
@@ -79,36 +82,51 @@ class PcRepository:
         """所有者IDでPCを取得"""
         response = self.table.query(
             IndexName="ownerId-index",
-            KeyConditionExpression=Key("owner_id").eq(owner_id)
+            KeyConditionExpression=Key("ownerId").eq(owner_id),
         )
-        return [Pc(**item) for item in response["Items"]]
+        return [Pc(**item) for item in response.get("Items", [])]
 
     def update_pc(self, pc_id: str, update_data: dict) -> Optional[Pc]:
         """PCを更新"""
-        update_data["updated_at"] = datetime.now().isoformat()
+        normalized: dict[str, object] = {}
+        for raw_key, value in update_data.items():
+            if value is None:
+                continue
+            camel_key = to_camel(raw_key)
+            if camel_key in {"pcId", "ownerName", "updatedAt"}:
+                continue
+            normalized[camel_key] = value
+        normalized["updatedAt"] = datetime.now(timezone.utc).isoformat()
+
+        expression_names = {f"#f{idx}": key for idx, key in enumerate(normalized.keys())}
+        expression_values = {f":v{idx}": val for idx, val in enumerate(normalized.values())}
+        set_clauses = [f"#f{idx} = :v{idx}" for idx in range(len(normalized))]
+
         response = self.table.update_item(
-            Key={"pc_id": pc_id},
-            UpdateExpression="SET #data = :val",
-            ExpressionAttributeNames={"#data": "data"},
-            ExpressionAttributeValues={":val": update_data},
-            ReturnValues="ALL_NEW"
+            Key={"pcId": pc_id},
+            UpdateExpression="SET " + ", ".join(set_clauses),
+            ExpressionAttributeNames=expression_names,
+            ExpressionAttributeValues=expression_values,
+            ReturnValues="ALL_NEW",
         )
-        return Pc(**response["Attributes"])
+        if "Attributes" in response:
+            return Pc(**response["Attributes"])
+        return None
 
     def delete_pc(self, pc_id: str) -> bool:
         """PCを削除"""
-        self.table.delete_item(Key={"pc_id": pc_id})
+        self.table.delete_item(Key={"pcId": pc_id})
         return True
 
     def get_all_pcs(self) -> List[Pc]:
         """すべてのPCを取得"""
         response = self.table.scan()
-        return [Pc(**item) for item in response["Items"]]
+        return [Pc(**item) for item in response.get("Items", [])]
 
     def get_pcs_by_status(self, status: str) -> List[Pc]:
         """ステータスでPCを取得"""
         response = self.table.query(
             IndexName="status-index",
-            KeyConditionExpression=Key("status").eq(status)
+            KeyConditionExpression=Key("status").eq(status),
         )
-        return [Pc(**item) for item in response["Items"]]
+        return [Pc(**item) for item in response.get("Items", [])]
