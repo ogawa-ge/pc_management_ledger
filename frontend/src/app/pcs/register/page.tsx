@@ -8,6 +8,7 @@ import PcListBackLink from '@/components/pc-list-back-link';
 import ECSLoadingState, { useECSLoadingState } from '@/components/ecs-loading-state';
 import { LedgerFieldError, useLedgerFieldErrors } from '@/components/ledger-field-error';
 import { ApiError, getUsers, parseSpecs, registerPC } from '@/services/pc-api';
+import { extractBiosSerialNumber } from '@/lib/bios-serial-number';
 import type { User } from '@/types/user';
 
 const terminalCommand = `$info = Get-ComputerInfo; $osCaption = (Get-CimInstance Win32_OperatingSystem | Select-Object -ExpandProperty Caption); $gpu = (Get-CimInstance Win32_VideoController | Select-Object -First 1 -ExpandProperty Name); $bios = (Get-CimInstance Win32_BIOS | Select-Object -ExpandProperty SerialNumber); $storageBytes = (Get-CimInstance Win32_DiskDrive | Measure-Object -Property Size -Sum).Sum; [PSCustomObject]@{WindowsProductName=$osCaption; WindowsVersion=$info.WindowsVersion; TotalPhysicalMemory=$info.CsTotalPhysicalMemory; BiosSerialNumber=$bios; ProcessorName=($info.CsProcessors | Select-Object -First 1 -ExpandProperty Name); GPUName=$gpu; Manufacturer=$info.CsManufacturer; Model=$info.CsModel; PCName=$info.CsName; StorageTotalBytes=$storageBytes} | ConvertTo-Json`;
@@ -25,7 +26,10 @@ const specFields: ReadonlyArray<{ id: keyof typeof initialSpecs; label: string; 
   { id: 'gpu', label: 'GPU' },
 ];
 
-const formatCapacity = (value?: string | number | null) =>
+const serialNumberDescription = 'PC本体の底面ラベル等に記載された製造番号です。自動で取得できない場合は手入力してください。';
+const serialNumberNotExtractedMessage = 'シリアル番号を自動取得できませんでした。PC本体の底面ラベル等を確認して入力してください。';
+
+const formatCapacity =(value?: string | number | null) =>
   value != null && !Number.isNaN(Number(value)) ? Number(value).toFixed(1) : '';
 
 function getUserLabel(user: User) {
@@ -54,6 +58,8 @@ export default function PCRegisterPage() {
   const isAdmin = session?.user?.role === 'Admin';
   const fields = useLedgerFieldErrors();
   const [specs, setSpecs] = useState(initialSpecs);
+  const [serialNumber, setSerialNumber] = useState('');
+  const [isSerialNumberNotExtracted, setIsSerialNumberNotExtracted] = useState(false);
   const [ownerId, setOwnerId] = useState('');
   const [users, setUsers] = useState<User[]>([]);
   const [userListStatus, setUserListStatus] = useState<'idle' | 'loading' | 'success' | 'empty' | 'error'>('idle');
@@ -103,12 +109,21 @@ export default function PCRegisterPage() {
       fields.setError('terminalOutput', 'ターミナルの実行結果を貼り付けてください。');
       return;
     }
+    let parsedTerminalOutput: unknown;
     try {
-      JSON.parse(terminalOutput);
+      parsedTerminalOutput = JSON.parse(terminalOutput);
     } catch {
       fields.setError('terminalOutput', '貼り付けた内容をJSONとして読み取れません。実行結果を貼り直してください。');
       return;
     }
+
+    // シリアル番号は外部AI（Gemini API）の抽出結果を使わず、貼り付け内容から画面側で直接読み取る（Issue #36）
+    const extractedSerialNumber = extractBiosSerialNumber(parsedTerminalOutput);
+    if (extractedSerialNumber) {
+      setSerialNumber(extractedSerialNumber);
+      fields.clearError('serialNumber');
+    }
+    setIsSerialNumberNotExtracted(!extractedSerialNumber);
 
     setIsExtracting(true);
     try {
@@ -160,7 +175,12 @@ export default function PCRegisterPage() {
 
     setIsSubmitting(true);
     try {
-      await registerPC(selectedOwnerId, { ...specs, model }, 'N', userId, {
+      const trimmedSerialNumber = serialNumber.trim();
+      await registerPC(selectedOwnerId, {
+        ...specs,
+        model,
+        ...(trimmedSerialNumber ? { serialNumber: trimmedSerialNumber } : {}),
+      }, 'N', userId, {
         onRetryStateChange: registrationWait.onRetryStateChange,
       });
       setSubmitSuccess(true);
@@ -172,6 +192,9 @@ export default function PCRegisterPage() {
           setUserListStatus('error');
           setUserListError('オーナー候補が変更されました。再試行して最新の候補を取得してください。');
           message = '登録先のユーザーを確認できませんでした。';
+        } else if (error.status === 409 && error.detail === 'duplicate_serial_number') {
+          message = `このシリアル番号は既に管理番号 ${error.existingPcId ?? '（不明）'} のPCとして登録されています。シリアル番号を確認してください。`;
+          fields.setError('serialNumber', 'このシリアル番号は既に登録されています。');
         } else if (error.status === 401 || error.status === 403) {
           message = '登録する権限がありません。ログイン状態を確認してください。';
         } else if (error.detail === 'start_timeout') {
@@ -248,6 +271,21 @@ export default function PCRegisterPage() {
                 <LedgerFieldError id={id} message={fields.errors[id]} />
               </div>
             ))}
+            <div className="ledger-field">
+              <label htmlFor="serialNumber">シリアル番号</label>
+              <input {...fields.fieldProps('serialNumber')} value={serialNumber}
+                aria-describedby={['serialNumber-description', fields.errors.serialNumber && 'serialNumber-error']
+                  .filter(Boolean).join(' ')}
+                onChange={(event) => {
+                  setSerialNumber(event.target.value);
+                  setIsSerialNumberNotExtracted(false);
+                }} />
+              <p id="serialNumber-description" className="ledger-description">{serialNumberDescription}</p>
+              <div role="status">
+                {isSerialNumberNotExtracted && <p className="ledger-notice">{serialNumberNotExtractedMessage}</p>}
+              </div>
+              <LedgerFieldError id="serialNumber" message={fields.errors.serialNumber} />
+            </div>
             <OperationWait wait={registrationWait} pending={isSubmitting} message="PCを登録しています。" />
             {registrationError && <p role="alert" className="ledger-notice ledger-error">{registrationError}</p>}
             <button type="submit" className="ledger-action ledger-primary"

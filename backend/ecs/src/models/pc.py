@@ -35,6 +35,7 @@ class PcCreateRequest(BaseApiModel):
     manufacturer: Optional[str] = None
     model: Optional[str] = None
     gpu: Optional[str] = None
+    serial_number: str | None = None
 
 
 class PcParseRequest(BaseApiModel):
