@@ -29,15 +29,17 @@ export default function PcsPage() {
     const matchedPcs = pcs.filter((pc) => matchesSerialNumber(pc.serialNumber, serialNumberQuery));
     return (
       <>
-        <div className="ledger-field">
-          <label htmlFor="serialNumberQuery">シリアル番号で検索</label>
-          <input id="serialNumberQuery" type="search" value={serialNumberQuery}
-            onChange={(event) => setSerialNumberQuery(event.target.value)} />
-        </div>
-        <div role="status">
-          {isFiltering && (matchedPcs.length > 0
-            ? <p className="ledger-notice">{matchedPcs.length}件が一致しました。</p>
-            : <p className="ledger-notice">該当するPCがありません。</p>)}
+        <div className="ledger-panel">
+          <div className="ledger-field">
+            <label htmlFor="serialNumberQuery">シリアル番号で検索</label>
+            <input id="serialNumberQuery" type="search" value={serialNumberQuery}
+              onChange={(event) => setSerialNumberQuery(event.target.value)} />
+            <div role="status">
+              {isFiltering && (matchedPcs.length > 0
+                ? <p className="ledger-notice">{matchedPcs.length}件が一致しました。</p>
+                : <p className="ledger-notice">該当するPCがありません。</p>)}
+            </div>
+          </div>
         </div>
         {matchedPcs.length > 0 && (
           <PcListTable label="全PC一覧の表" columns={columns}>
