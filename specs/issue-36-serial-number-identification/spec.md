@@ -4,7 +4,7 @@
 
 **Created**: 2026-12-04
 
-**Status**: Draft
+**Status**: Completed
 
 **Input**: User description: "Issue #36 テプラ運用の廃止：シリアル番号によるPC個体識別と返却・保管PCの突合"（GitHub Issue #36 本文およびコメント「事前コード調査の補足メモ」を含む）
 
