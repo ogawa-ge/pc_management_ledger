@@ -91,7 +91,7 @@ description: "Issue #38（PC返却手続き完了後の自動画面遷移およ�
 **Purpose**: 型検査・ビルド・手動確認シナリオおよび変更スコープの厳格な検証を行う。
 
 - [X] T009 `frontend/` で `npx tsc --noEmit` および `npm run build` を実行し、型エラー・ビルドエラーが 0 件であることを確認する（`frontend/src/app/pcs/[pcId]/return/page.tsx`）
-- [ ] T010 `specs/issue-38-return-navigation/quickstart.md` の検証シナリオ A〜D（戻る導線・自動遷移・手動移動キャンセル・失敗時保持・360px/1280px レスポンシブ・キーボード操作）を確認し、`git diff --stat` で変更対象が `frontend/src/app/pcs/[pcId]/return/page.tsx` および `specs/issue-38-return-navigation/` のみに限定されていることを確認する（`specs/issue-38-return-navigation/quickstart.md`）
+- [X] T010 `specs/issue-38-return-navigation/quickstart.md` の検証シナリオ A〜D（戻る導線・自動遷移・手動移動キャンセル・失敗時保持・360px/1280px レスポンシブ・キーボード操作）を確認し、`git diff --stat` で変更対象が `frontend/src/app/pcs/[pcId]/return/page.tsx` および `specs/issue-38-return-navigation/` のみに限定されていることを確認する（`specs/issue-38-return-navigation/quickstart.md`）
 
 ---
 
