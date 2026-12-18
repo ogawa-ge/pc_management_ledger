@@ -56,6 +56,9 @@ TypeScript (Next.js), Python (FastAPI, AWS CDK): Follow standard conventions
   - デフォルトの連番（`00x-...`）での自動採番は使わず、必ず GitHub Issue 番号を用いること（依頼に Issue 番号が含まれていない場合は、実行前に必ずユーザーへ確認すること）。
   - ブランチ作成フック（`speckit.git.feature`）実行時は、環境変数 `GIT_BRANCH_NAME` に `issue-<issue番号>-<feature-name>`（例: `issue-34-update-spec-kit`）を設定して実行すること。
   - 仕様ディレクトリは `SPECIFY_FEATURE_DIRECTORY` として `specs/issue-<issue番号>-<feature-name>`（例: `specs/issue-34-update-spec-kit`）を明示指定すること。
+- **スキル実行時の全文確認ルール**:
+  - `skills` ツール等でスキルを呼び出した結果に `...[truncated` などの省略が含まれている場合、そのまま手順を実行せず、必ず `<skill-root>/SKILL.md` をファイル読み込みツール（`read_files` 等）で全文読み直してから実行すること。
+  - Spec Kit コマンド実行時は、スキル定義に記載された必須スクリプト実行（例: `resolve-template.ps1`）、`.specify/feature.json` の更新、および Extension Hooks の出力・実行を省略しないこと。
 - **厳格なスコープ制限（変更の最小化）**: **担当する Issue の目的から外れたファイル・コードの変更、他画面の修正、無関係なリファクタリングは厳禁**。変更箇所は必要最小限に留め、他ブランチとのマージコンフリクトを防ぐこと。
 - **ナレッジ共有**: 全体に影響する重要なアーキテクチャ決定や、他メンバーにも共有すべき重大なバグ・解決策のみ、例外的に `docs/troubleshooting.md` や `docs/ubiquitous-language.md` へ追記すること。
 
