@@ -19,7 +19,7 @@ export function usePcList(filter?: 'Unused', enabled = true) {
       setResult({ status: 'success', pcs });
     } catch (error) {
       const label = filter ? '未使用PC一覧' : '全PC一覧';
-      const retryHint = filter ? '時間をおいてページを再読み込みしてください。' : '時間をおいて再試行してください。';
+      const retryHint = '時間をおいて再試行してください。';
       let message = `${label}を取得できませんでした。${retryHint}`;
       if (error instanceof ApiError) {
         if (error.status === 401 || error.status === 403) {
