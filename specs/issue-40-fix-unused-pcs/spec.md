@@ -4,7 +4,7 @@
 
 **Created**: 2026-12-18
 
-**Status**: Draft
+**Status**: Completed
 
 **Related Issue**: [#40 【不具合】未使用PC一覧画面（/pcs/unused）のECS起動待機・認証ガード・戻る導線未対応](https://github.com/ogawa-ge/pc_management_ledger/issues/40)
 
