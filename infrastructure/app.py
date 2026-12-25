@@ -10,6 +10,11 @@ from stacks.ecs_stack import EcsStack
 
 
 app = cdk.App()
+allowed_origins = app.node.try_get_context("allowedOrigins")
+if allowed_origins is None:
+    allowed_origins = ""
+elif not isinstance(allowed_origins, str):
+    raise ValueError("allowedOrigins must be a comma-separated string")
 
 # 1. データベーススタック
 database_stack = DatabaseStack(app, "DatabaseStack")
@@ -17,6 +22,7 @@ database_stack = DatabaseStack(app, "DatabaseStack")
 # 2. Lambdaスタック (認証・管理用)
 lambda_stack = LambdaStack(
     app, "LambdaStack",
+    allowed_origins=allowed_origins,
     users_table=database_stack.users_table,
     pcs_table=database_stack.pcs_table,
     return_records_table=database_stack.return_records_table,
@@ -27,6 +33,7 @@ lambda_stack = LambdaStack(
 # 3. ECSスタック (スペック抽出・バッチ用)
 ecs_stack = EcsStack(
     app, "EcsStack",
+    allowed_origins=allowed_origins,
     users_table=database_stack.users_table,
     pcs_table=database_stack.pcs_table,
     return_records_table=database_stack.return_records_table,

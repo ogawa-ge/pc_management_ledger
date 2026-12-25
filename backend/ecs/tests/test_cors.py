@@ -1,43 +1,39 @@
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+
 import pytest
-from fastapi.testclient import TestClient
-
-from src.main import app
 
 
-@pytest.mark.parametrize("origin", [
-    "http://localhost:3000",
-    "https://main.dtlqgaeqnt7wq.amplifyapp.com",
-])
-def test_allowed_origin_receives_cors_headers(origin):
-    with TestClient(app) as client:
-        response = client.get("/", headers={"Origin": origin})
-        preflight = client.options("/api/pcs", headers={
-            "Origin": origin,
-            "Access-Control-Request-Method": "POST",
-            "Access-Control-Request-Headers": "authorization,content-type,idempotency-key",
-        })
-
-    for result in (response, preflight):
-        assert result.status_code == 200
-        assert result.headers["access-control-allow-origin"] == origin
-        assert result.headers["access-control-allow-credentials"] == "true"
-        assert "Origin" in result.headers["vary"]
+SERVICE = Path(__file__).resolve().parents[1]
+SHARED = SERVICE.parent / 'tests'
+CASES = json.loads((SHARED / 'cors-cases.json').read_text(encoding='utf-8'))
 
 
-@pytest.mark.parametrize("origin", [
-    "https://001-pc-management.d2vdxg5wq5iczb.amplifyapp.com",
-    "https://untrusted.example.com",
-    "https://main.dtlqgaeqnt7wq.amplifyapp.com.evil.example.com",
-    "http://main.dtlqgaeqnt7wq.amplifyapp.com",
-])
-def test_unapproved_origin_does_not_receive_allow_origin(origin):
-    with TestClient(app) as client:
-        response = client.get("/", headers={"Origin": origin})
-        preflight = client.options("/api/pcs", headers={
-            "Origin": origin,
-            "Access-Control-Request-Method": "POST",
-        })
+def run_probe(case):
+    env = os.environ.copy()
+    env.pop('ALLOWED_ORIGINS', None)
+    if case['input'] is not None:
+        env['ALLOWED_ORIGINS'] = case['input']
+    subprocess.run(
+        [sys.executable, str(SHARED / 'cors_probe.py'), json.dumps(case)],
+        cwd=SERVICE, env=env, check=True, timeout=60,
+    )
 
-    assert preflight.status_code == 400
-    for result in (response, preflight):
-        assert "access-control-allow-origin" not in result.headers
+
+@pytest.mark.parametrize('case', CASES)
+def test_origin_parser(case):
+    from src.cors_config import parse_allowed_origins
+
+    assert list(parse_allowed_origins(case['input'])) == case['expected']
+
+
+@pytest.mark.parametrize('case', CASES)
+def test_startup(case):
+    run_probe(case)
+
+
+def test_cors_contract_preserves_signature_check():
+    run_probe({'input': 'https://new.example', 'contract': True})

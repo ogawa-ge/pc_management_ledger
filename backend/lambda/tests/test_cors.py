@@ -1,43 +1,73 @@
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+from unittest.mock import Mock, patch
+
 import pytest
+from fastapi import FastAPI
+from fastapi.middleware.cors import CORSMiddleware
 from fastapi.testclient import TestClient
 
-from src.main import app
+
+SERVICE = Path(__file__).resolve().parents[1]
+SHARED = SERVICE.parent / 'tests'
+CASES = json.loads((SHARED / 'cors-cases.json').read_text(encoding='utf-8'))
 
 
-@pytest.mark.parametrize("origin", [
-    "http://localhost:3000",
-    "https://main.dtlqgaeqnt7wq.amplifyapp.com",
-])
-def test_allowed_origin_receives_cors_headers(origin):
-    with TestClient(app) as client:
-        response = client.get("/", headers={"Origin": origin})
-        preflight = client.options("/api/pcs", headers={
-            "Origin": origin,
-            "Access-Control-Request-Method": "POST",
-            "Access-Control-Request-Headers": "authorization,content-type,idempotency-key",
-        })
-
-    for result in (response, preflight):
-        assert result.status_code == 200
-        assert result.headers["access-control-allow-origin"] == origin
-        assert result.headers["access-control-allow-credentials"] == "true"
-        assert "Origin" in result.headers["vary"]
+def run_probe(case):
+    env = os.environ.copy()
+    env.pop('ALLOWED_ORIGINS', None)
+    if case['input'] is not None:
+        env['ALLOWED_ORIGINS'] = case['input']
+    subprocess.run(
+        [sys.executable, str(SHARED / 'cors_probe.py'), json.dumps(case)],
+        cwd=SERVICE, env=env, check=True, timeout=60,
+    )
 
 
-@pytest.mark.parametrize("origin", [
-    "https://001-pc-management.d2vdxg5wq5iczb.amplifyapp.com",
-    "https://untrusted.example.com",
-    "https://main.dtlqgaeqnt7wq.amplifyapp.com.evil.example.com",
-    "http://main.dtlqgaeqnt7wq.amplifyapp.com",
-])
-def test_unapproved_origin_does_not_receive_allow_origin(origin):
-    with TestClient(app) as client:
-        response = client.get("/", headers={"Origin": origin})
-        preflight = client.options("/api/pcs", headers={
-            "Origin": origin,
-            "Access-Control-Request-Method": "POST",
-        })
+@pytest.mark.parametrize('case', CASES)
+def test_origin_parser(case):
+    from src.cors_config import parse_allowed_origins
 
-    assert preflight.status_code == 400
-    for result in (response, preflight):
-        assert "access-control-allow-origin" not in result.headers
+    assert list(parse_allowed_origins(case['input'])) == case['expected']
+
+
+@pytest.mark.parametrize('case', CASES)
+def test_startup(case):
+    run_probe(case)
+
+
+def test_public_contract_without_waking_ecs():
+    run_probe({'input': 'https://new.example', 'contract': True})
+
+
+@pytest.mark.parametrize('allowed', [False, True])
+def test_proxy_only_uses_public_policy(monkeypatch, allowed):
+    from src import main
+
+    origin = 'https://old.example'
+    manager = Mock()
+    manager.get_ecs_public_ip.return_value = '192.0.2.1'
+    monkeypatch.setattr(main, 'get_ecs_manager', lambda: manager)
+    downstream = Mock(status=202, data=b'accepted', headers={
+        'Access-Control-Allow-Origin': origin,
+        'aCcEsS-CoNtRoL-Expose-Headers': 'X-Private',
+        'Access-Control-Allow-Credentials': 'true',
+        'Vary': 'Accept-Encoding, Origin',
+        'X-Result': 'ok',
+    })
+    app = FastAPI()
+    app.add_api_route('/api/{path:path}', main.proxy_to_ecs, methods=['GET'])
+    app.add_middleware(CORSMiddleware, allow_origins=[origin] if allowed else [], allow_credentials=True)
+    with patch.object(main, 'InternalRequestSigner') as signer, patch.object(main.urllib3, 'PoolManager') as pool:
+        signer.return_value.sign.return_value = {}
+        pool.return_value.request.return_value = downstream
+        result = TestClient(app).get('/api/pcs', headers={'Origin': origin})
+        signer.return_value.sign.assert_called_once()
+    assert result.status_code == 202 and result.content == b'accepted'
+    assert result.headers['x-result'] == 'ok'
+    assert 'Accept-Encoding' in result.headers['vary']
+    assert result.headers.get_list('access-control-allow-origin') == ([origin] if allowed else [])
+    assert 'access-control-expose-headers' not in result.headers

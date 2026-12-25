@@ -19,7 +19,8 @@ from constructs import Construct
 class LambdaStack(Stack):
     def __init__(self, scope: Construct, construct_id: str, 
                  users_table=None, pcs_table=None, return_records_table=None, 
-                 pc_usage_histories_table=None, system_activity_table=None, **kwargs) -> None:
+                 pc_usage_histories_table=None, system_activity_table=None,
+                 allowed_origins: str = "", **kwargs) -> None:
         super().__init__(scope, construct_id, **kwargs)
 
         # ログインを許可するメールドメイン（デプロイ時の環境変数から取得）
@@ -54,6 +55,7 @@ class LambdaStack(Stack):
                 "USERS_TABLE_NAME": users_table.table_name if users_table else "Users",
                 "PCS_TABLE_NAME": pcs_table.table_name if pcs_table else "PCs",
                 "ALLOWED_EMAIL_DOMAIN": allowed_email_domain,
+                "ALLOWED_ORIGINS": allowed_origins,
                 "SYSTEM_ACTIVITY_TABLE_NAME": system_activity_table.table_name if system_activity_table else "SystemActivity",
                 "ECS_CLUSTER_NAME": "PCManagementCluster",
                 "ECS_SERVICE_NAME": "PCManagementService",

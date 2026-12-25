@@ -11,7 +11,7 @@ from constructs import Construct
 class EcsStack(Stack):
     def __init__(self, scope: Construct, construct_id: str, 
                  users_table=None, pcs_table=None, return_records_table=None, pc_usage_histories_table=None,
-                 system_activity_table=None, **kwargs) -> None:
+                 system_activity_table=None, allowed_origins: str = "", **kwargs) -> None:
         super().__init__(scope, construct_id, **kwargs)
 
         internal_proxy_key_id = self.node.try_get_context("internalProxyKeyId") or "current"
@@ -74,6 +74,7 @@ class EcsStack(Stack):
             image=ecs.ContainerImage.from_asset(ecs_src_dir),
             logging=ecs.LogDrivers.aws_logs(stream_prefix="PCManagement"),
             environment={
+                "ALLOWED_ORIGINS": allowed_origins,
                 "PCS_TABLE_NAME": pcs_table.table_name if pcs_table else "PCs",
                 "RETURN_RECORDS_TABLE_NAME": return_records_table.table_name if return_records_table else "ReturnRecords",
                 "USAGE_HISTORY_TABLE_NAME": pc_usage_histories_table.table_name if pc_usage_histories_table else "PCUsageHistories",

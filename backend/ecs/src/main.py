@@ -5,6 +5,7 @@ from typing import Dict, Any, List, Optional
 from datetime import datetime
 import uuid
 from src.services.gemini_service import parse_specs
+from src.cors_config import parse_allowed_origins
 from src.services.pc_service import (
     create_pc_transaction,
     find_pc_id_by_serial_number,
@@ -103,10 +104,7 @@ app.add_middleware(InternalProxyVerificationMiddleware)
 
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=[
-        "http://localhost:3000",
-        "https://main.dtlqgaeqnt7wq.amplifyapp.com",
-    ],
+    allow_origins=parse_allowed_origins(os.getenv("ALLOWED_ORIGINS")),
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],

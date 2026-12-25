@@ -10,6 +10,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.security import HTTPBearer
 from jose import JWTError, jwt
 from typing import Optional
+from src.cors_config import parse_allowed_origins
 from src.services.ecs_manager import get_ecs_manager
 from src.services.internal_request_signer import InternalRequestSigner, strip_internal_headers
 
@@ -18,10 +19,7 @@ app = FastAPI()
 # CORS設定
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=[
-        "http://localhost:3000",
-        "https://main.dtlqgaeqnt7wq.amplifyapp.com",
-    ],
+    allow_origins=parse_allowed_origins(os.getenv("ALLOWED_ORIGINS")),
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
@@ -186,7 +184,8 @@ async def proxy_to_ecs(path: str, request: Request):
         excluded_headers = ["content-encoding", "content-length", "transfer-encoding", "connection"]
         resp_headers = {
             key: value for key, value in ecs_response.headers.items()
-            if key.lower() not in excluded_headers
+            # 公開側の CORS 許可は Lambda のミドルウェアだけで決定する。
+            if key.lower() not in excluded_headers and not key.lower().startswith("access-control-")
         }
         
         return Response(

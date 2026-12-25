@@ -1,0 +1,16 @@
+[
+  {"input": null, "expected": []},
+  {"input": "", "expected": []},
+  {"input": "   ", "expected": []},
+  {"input": "https://[v1.foo],http://[::1]bad:80", "expected": []},
+  {"input": "*,null,https://*.example,https://a.example/,https://a.example/p,https://user@a.example,https://a.example?,https://a.example#,file://host", "expected": []},
+  {"input": "https://host:,https://host:0,https://host:65536,https://host:-1,https://host:abc,http://[::1,http://[::1]suffix,http://[fe80::1%25eth0]", "expected": []},
+  {"input": "http://bad host,http://a\tb,http://a\nb,http://a\\b,http://-host,http://host-,https://a..b,http://999.1.2.3,http://127.1,http://例.example", "expected": []},
+  {"input": " HTTPS://QA.example:443,*,https://qa.example,http://localhost:3000,null,https://bad.example/path,", "expected": ["https://qa.example", "http://localhost:3000"]},
+  {"input": "http://127.0.0.1:80,https://[2001:0DB8::1]:443,http://[::1]:8080,https://xn--fsq.example:65535,http://localhost:1", "expected": ["http://127.0.0.1", "https://[2001:db8::1]", "http://[::1]:8080", "https://xn--fsq.example:65535", "http://localhost:1"]},
+  {"input": "https://old.example", "expected": ["https://old.example"]},
+  {"input": "https://old.example,https://new.example", "expected": ["https://old.example", "https://new.example"]},
+  {"input": "https://new.example", "expected": ["https://new.example"], "reject": ["http://new.example", "https://new.example:8443", "https://new.example.evil.example", "https://preview.new.example"]},
+  {"input": "https://prod.example", "expected": ["https://prod.example"]},
+  {"input": "http://localhost:3000", "expected": ["http://localhost:3000"]}
+]
